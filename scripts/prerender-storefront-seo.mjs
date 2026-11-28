@@ -20,7 +20,7 @@ export function buildProductPath(product) {
 }
 
 export function cleanDescription(description, name = '') {
-  const cleaned = (typeof description === 'string' ? description : '').replace(/[\s•]+/g, ' ').trim() || `${name} en Nictech, con garantía escrita. Retiro en Urdinarrain y Gilbert, envíos a todo el país.`;
+  const cleaned = (typeof description === 'string' ? description : '').replace(/[\s•]+/g, ' ').trim() || `${name} en Nictech, con garantía escrita. Retiro en Urdinarrain, envíos a todo el país.`;
   if (cleaned.length <= 155) return cleaned;
   const prefix = cleaned.slice(0, 154);
   const boundary = prefix.lastIndexOf(' ');

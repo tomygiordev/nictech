@@ -568,7 +568,7 @@ const Tienda = () => {
 
   const selectedProductDescription = resolvedSelectedProduct
     ? (resolvedSelectedProduct.description?.trim() ||
-      `${resolvedSelectedProduct.name} disponible en Nictech con garantía escrita en Urdinarrain y Gilbert, Entre Ríos. Envíos a todo el país.`)
+      `${resolvedSelectedProduct.name} disponible en Nictech con garantía escrita en Urdinarrain, Entre Ríos. Envíos a todo el país.`)
     : '';
 
   const productJsonLd = resolvedSelectedProduct
@@ -626,18 +626,18 @@ const Tienda = () => {
           </>
         ) : (
           <>
-            <title>Nictech | Tienda de Celulares, Accesorios y Servicio Técnico en Urdinarrain y Gilbert</title>
+            <title>Nictech | Tienda de Celulares, Accesorios y Servicio Técnico en Urdinarrain</title>
             {(location.pathname === '/tienda' || location.pathname === '/') && (
               <link rel="canonical" href={location.pathname === '/tienda' ? `${SITE_URL}/tienda` : `${SITE_URL}/`} />
             )}
             <meta
               name="description"
-              content="Comprá celulares nuevos y usados seleccionados con garantía escrita, accesorios y computación, o repará tu equipo en nuestro servicio técnico en Urdinarrain y Gilbert, Entre Ríos. Envíos a todo el país."
+              content="Comprá celulares nuevos y usados seleccionados con garantía escrita, accesorios y computación, o repará tu equipo en nuestro servicio técnico en Urdinarrain, Entre Ríos. Envíos a todo el país."
             />
             <meta property="og:title" content="Nictech | Tienda de Tecnología y Servicio Técnico" />
             <meta
               property="og:description"
-              content="Celulares con garantía escrita, accesorios y servicio técnico especializado en Urdinarrain y Gilbert, Entre Ríos. Envíos a todo el país."
+              content="Celulares con garantía escrita, accesorios y servicio técnico especializado en Urdinarrain, Entre Ríos. Envíos a todo el país."
             />
             <script type="application/ld+json">{JSON.stringify(catalogJsonLd)}</script>
           </>
@@ -657,15 +657,14 @@ const Tienda = () => {
           <div className="container-main relative z-10">
             <div className="max-w-4xl mx-auto text-center">
               <h1 className="text-2xl sm:text-3xl lg:text-4xl font-bold text-foreground mb-3">
-                Nictech: Tienda y Servicio Técnico
+                Celulares, accesorios y servicio técnico
               </h1>
 
               {/* Indicador visible de sucursales locales */}
               <p className="inline-flex flex-wrap items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-card/85 border border-border text-xs sm:text-sm text-foreground/90 mb-6 shadow-sm">
                 <MapPin className="h-4 w-4 text-primary shrink-0" />
                 <span>
-                  Sucursales en <strong>Urdinarrain</strong> (Héroes de Malvinas 08) y{' '}
-                  <strong>Gilbert</strong> (C.5 y C.19), Entre Ríos · Retiro gratis o envíos a todo el país
+                  Local en <strong>Urdinarrain</strong> (Héroes de Malvinas 08), Entre Ríos · Retiro gratis o envíos a todo el país
                 </span>
               </p>
 
@@ -712,7 +711,7 @@ const Tienda = () => {
                       </h2>
                     </div>
                     <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
-                      Cambio de pantalla, batería, pin de carga y microelectrónica en Urdinarrain y Gilbert.
+                      Cambio de pantalla, batería, pin de carga y microelectrónica en Urdinarrain.
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -957,7 +956,7 @@ const Tienda = () => {
                   Confianza local
                 </h2>
                 <p className="text-sm text-muted-foreground">
-                  Atención presencial y servicio técnico propio en Urdinarrain y Gilbert, Entre Ríos.
+                  Atención presencial y servicio técnico propio en Urdinarrain, Entre Ríos.
                 </p>
               </div>
               <div className="flex flex-wrap gap-2.5">
@@ -992,8 +991,7 @@ const Tienda = () => {
               <div className="flex items-start sm:items-center gap-2.5">
                 <MapPin className="h-4 w-4 text-primary shrink-0 mt-0.5 sm:mt-0" />
                 <span>
-                  <strong className="text-foreground font-medium">Urdinarrain:</strong> Héroes de Malvinas 08 ·{' '}
-                  <strong className="text-foreground font-medium">Gilbert:</strong> C.5 y C.19, Entre Ríos
+                  <strong className="text-foreground font-medium">Urdinarrain:</strong> Héroes de Malvinas 08, Entre Ríos
                 </span>
               </div>
               <Link

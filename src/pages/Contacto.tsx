@@ -7,7 +7,7 @@ const Contacto = () => {
     <>
       <Helmet>
         <title>Contacto - Nictech | Atención al Cliente</title>
-        <meta name="description" content="Contáctanos para cotizaciones, consultas o soporte técnico. Estamos aquí para ayudarte con tus dispositivos en Urdinarrain y Gilbert." />
+        <meta name="description" content="Contáctanos para cotizaciones, consultas o soporte técnico. Estamos aquí para ayudarte con tus dispositivos en Urdinarrain." />
       </Helmet>
       <Layout>
         {/* Header */}
@@ -41,9 +41,7 @@ const Contacto = () => {
                   <div>
                     <h4 className="font-semibold text-foreground text-sm mb-1">Dirección</h4>
                     <p className="text-muted-foreground text-xs leading-relaxed">
-                      Héroes de Malvinas 08, Urdinarrain, Entre Ríos<br />
-                      C.5 y C.19, Gilbert, Entre Ríos<br />
-                      <span className="text-[10px] font-medium opacity-80">(sucursal con local comercial)</span>
+                      Héroes de Malvinas 08, Urdinarrain, Entre Ríos
                     </p>
                   </div>
                 </div>

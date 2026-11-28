@@ -166,7 +166,7 @@ export const CartSlideOver = () => {
               <div className="flex items-start gap-2 rounded-lg bg-muted/60 border border-border/60 px-3 py-2 text-xs text-muted-foreground">
                 <Truck className="h-4 w-4 text-primary shrink-0 mt-0.5" />
                 <p>
-                  Retiro sin cargo en sucursales Urdinarrain y Gilbert · Envíos a todo el país (coordinamos el correo al finalizar).
+                  Retiro sin cargo en nuestro local de Urdinarrain · Envíos a todo el país (coordinamos el correo al finalizar).
                 </p>
               </div>
               <div className="flex items-center justify-between">

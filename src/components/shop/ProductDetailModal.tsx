@@ -427,7 +427,7 @@ export const ProductDetailModal = ({ product, isOpen, onClose, promotionIndex }:
                                         <Truck className="h-4 w-4 text-primary shrink-0 mt-0.5" />
                                         <p>
                                             <strong className="text-foreground font-semibold">Envíos y retiro: </strong>
-                                            Retiro gratis en sucursales Urdinarrain (Héroes de Malvinas 08) y Gilbert (C.5 y C.19) · Envíos a todo el país (despacho en 24 a 48 hs hábiles).
+                                            Retiro gratis en Urdinarrain (Héroes de Malvinas 08) · Envíos a todo el país (despacho en 24 a 48 hs hábiles).
                                         </p>
                                     </div>
                                 </div>

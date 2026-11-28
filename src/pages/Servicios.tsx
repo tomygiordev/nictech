@@ -76,7 +76,7 @@ export const Servicios = () => {
     <>
       <Helmet>
         <title>Servicios de Reparación - Nictech | Entre Ríos</title>
-        <meta name="description" content="Servicios profesionales de reparación de smartphones, laptops, tablets, mantenimiento e instalación de sistemas de seguridad en Urdinarrain y Gilbert." />
+        <meta name="description" content="Servicios profesionales de reparación de smartphones, laptops, tablets, mantenimiento e instalación de sistemas de seguridad en Urdinarrain." />
       </Helmet>
       <Layout>
         {/* Banner Carousel (Restored to original location style) */}
@@ -318,9 +318,7 @@ export const Servicios = () => {
                   <div>
                     <h4 className="font-semibold text-foreground text-sm mb-1">Dirección</h4>
                     <p className="text-muted-foreground text-xs leading-relaxed">
-                      Héroes de Malvinas 08, Urdinarrain, Entre Ríos<br />
-                      C.5 y C.19, Gilbert, Entre Ríos<br />
-                      <span className="text-[10px] font-medium opacity-80">(sucursal con local comercial)</span>
+                      Héroes de Malvinas 08, Urdinarrain, Entre Ríos
                     </p>
                   </div>
                 </div>

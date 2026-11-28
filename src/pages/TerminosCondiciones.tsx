@@ -34,7 +34,7 @@ const TerminosCondiciones = () => {
 
                         <h2 className="text-xl font-semibold mt-8 mb-4 text-foreground">4. Envíos y Retiros</h2>
                         <p className="text-muted-foreground mb-4">
-                            Ofrecemos retiro sin cargo en nuestras sucursales de Urdinarrain (Héroes de Malvinas 08) y Gilbert (C.5 y C.19), Entre Ríos, coordinando previamente el horario de entrega. Para el resto del país realizamos envíos con despacho estimado dentro de las 24 a 48 hs hábiles posteriores a la acreditación del pago, con código de seguimiento y coordinación previa del correo y costo según la localidad del comprador.
+                            Ofrecemos retiro sin cargo en nuestro local de Urdinarrain (Héroes de Malvinas 08), Entre Ríos, coordinando previamente el horario de entrega. Para el resto del país realizamos envíos con despacho estimado dentro de las 24 a 48 hs hábiles posteriores a la acreditación del pago, con código de seguimiento y coordinación previa del correo y costo según la localidad del comprador.
                         </p>
 
                         <h2 className="text-xl font-semibold mt-8 mb-4 text-foreground">5. Equipos Abandonados</h2>

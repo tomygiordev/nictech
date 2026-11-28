@@ -172,8 +172,7 @@ export const Footer = () => {
               <li className="flex items-start gap-3">
                 <MapPin className="h-4 w-4 mt-0.5 text-sky-300 shrink-0" />
                 <span className="text-sm text-secondary-foreground/80">
-                  Héroes de Malvinas 08, Urdinarrain, Entre Ríos<br />
-                  C.5 y C.19, Gilbert, Entre Ríos (sucursal)
+                  Héroes de Malvinas 08, Urdinarrain, Entre Ríos
                 </span>
               </li>
               <li className="flex items-center gap-3">

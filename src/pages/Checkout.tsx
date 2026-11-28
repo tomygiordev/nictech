@@ -13,12 +13,11 @@ import { toast } from 'sonner';
 import { checkoutPayerSchema } from '@/lib/checkout-payer';
 
 type PaymentMethod = 'mercadopago' | 'card';
-type DeliveryMethod = 'pickup_urdinarrain' | 'pickup_gilbert' | 'shipping';
+type DeliveryMethod = 'pickup_urdinarrain' | 'shipping';
 type PayerField = keyof typeof checkoutPayerSchema.shape;
 
 const PICKUP_BRANCH_ADDRESSES: Record<Exclude<DeliveryMethod, 'shipping'>, string> = {
-  pickup_urdinarrain: 'Retiro en sucursal Urdinarrain (Héroes de Malvinas 08)',
-  pickup_gilbert: 'Retiro en sucursal Gilbert (C.5 y C.19)',
+  pickup_urdinarrain: 'Retiro en local Urdinarrain (Héroes de Malvinas 08)',
 };
 
 const Checkout = () => {
@@ -369,7 +368,7 @@ const Checkout = () => {
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <span className="font-medium text-sm text-foreground flex items-center gap-1.5">
                                 <MapPin className="h-4 w-4 text-primary shrink-0" />
-                                Retiro en sucursal Urdinarrain
+                                Retiro en local Urdinarrain
                               </span>
                               <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
                                 Gratis
@@ -377,31 +376,6 @@ const Checkout = () => {
                             </div>
                             <p className="text-xs text-muted-foreground mt-0.5">
                               Héroes de Malvinas 08, Entre Ríos
-                            </p>
-                          </div>
-                        </label>
-
-                        <label
-                          htmlFor="delivery-gilbert"
-                          className={`flex items-start gap-3 p-3.5 rounded-xl border transition-colors cursor-pointer ${
-                            deliveryMethod === 'pickup_gilbert'
-                              ? 'border-primary bg-primary/5'
-                              : 'border-border hover:border-primary/40'
-                          }`}
-                        >
-                          <RadioGroupItem value="pickup_gilbert" id="delivery-gilbert" className="mt-0.5" />
-                          <div className="flex-1 min-w-0">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <span className="font-medium text-sm text-foreground flex items-center gap-1.5">
-                                <MapPin className="h-4 w-4 text-primary shrink-0" />
-                                Retiro en sucursal Gilbert
-                              </span>
-                              <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                                Gratis
-                              </span>
-                            </div>
-                            <p className="text-xs text-muted-foreground mt-0.5">
-                              C.5 y C.19, Entre Ríos
                             </p>
                           </div>
                         </label>
@@ -450,11 +424,7 @@ const Checkout = () => {
                       {fieldError('address')}
                       {deliveryMethod !== 'shipping' && (
                         <p className="text-xs text-muted-foreground mt-1.5">
-                          Retirás sin cargo en{' '}
-                          {deliveryMethod === 'pickup_urdinarrain'
-                            ? 'Héroes de Malvinas 08, Urdinarrain'
-                            : 'C.5 y C.19, Gilbert'}
-                          . Te avisamos por WhatsApp cuando esté listo.
+                          Retirás sin cargo enHéroes de Malvinas 08, Urdinarrain. Te avisamos por WhatsApp cuando esté listo.
                         </p>
                       )}
                     </div>
@@ -465,7 +435,7 @@ const Checkout = () => {
                     <p className="text-xs text-muted-foreground">
                       {deliveryMethod === 'shipping'
                         ? 'El total abonado no incluye el costo del correo. Al acreditarse el pago, coordinamos con vos por WhatsApp o email el envío (despacho en 24 a 48 hs hábiles) y su seguimiento.'
-                        : 'El retiro en nuestras sucursales de Urdinarrain y Gilbert es totalmente gratuito. Una vez acreditado el pago, te contactamos para confirmar que tu pedido está listo.'}
+                        : 'El retiro en nuestro local de Urdinarrain es totalmente gratuito. Una vez acreditado el pago, te contactamos para confirmar que tu pedido está listo.'}
                     </p>
                   </div>
                 </div>
