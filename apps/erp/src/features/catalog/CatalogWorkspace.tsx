@@ -562,7 +562,7 @@ export const CatalogWorkspace: React.FC<CatalogWorkspaceProps> = ({
                         checked={selectedIds.includes(item.id)} onChange={(event) => setSelectedIds((current) => event.target.checked
                           ? [...current, item.id] : current.filter((id) => id !== item.id))} /></td>}
                       <td>
-                        <span className="type-badge blue catalog-code" style={{ fontFamily: "monospace", fontSize: "11px" }}>
+                        <span className="type-badge blue catalog-code" title={item.internal_code} style={{ fontFamily: "monospace", fontSize: "11px" }}>
                           {item.internal_code}
                         </span>
                       </td>
