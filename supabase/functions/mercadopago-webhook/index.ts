@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- email templates consume provider payloads defensively. */
-import { createClient } from "supabase";
-import { isUuid, mapPaymentStatus, normalizeOrderItems } from "./domain.ts";
+import { createClient } from "./client.ts";
+import { classifyArchivedPayment, getResetPaymentReplay, isUuid, mapPaymentStatus, normalizeOrderItems } from "./domain.ts";
 import { verifyMercadoPagoSignature } from "./signature.ts";
 
 // ── Webhook signature verification ────────────────────────────────────────────
@@ -352,10 +352,6 @@ Deno.serve(async (req) => {
       return jsonResponse(req, { error: "Firma inválida" }, 401);
     }
 
-    if (Deno.env.get("ERP_CHECKOUT_PAUSED") === "true") {
-      return jsonResponse(req, { error: "Procesamiento de pagos temporalmente pausado" }, 503);
-    }
-
     return await processPayment(paymentId, requestId, envelope, req);
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : "Error desconocido";
@@ -370,13 +366,16 @@ async function processPayment(
   envelope: WebhookEnvelope,
   req: Request,
 ): Promise<Response> {
-  const accessToken = requireEnvironment("MERCADOPAGO_ACCESS_TOKEN");
   const supabaseUrl = requireEnvironment("SUPABASE_URL");
   const supabaseKey = requireEnvironment("SUPABASE_SERVICE_ROLE_KEY");
   const supabase = createClient(supabaseUrl, supabaseKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
-
+  const organizationId = requireUuidEnvironment("ERP_ORGANIZATION_ID");
+  const lookupReplay = () => getResetPaymentReplay(() => supabase.schema("erp").rpc("has_external_payment_tombstone", {
+    p_org: organizationId, p_provider: "mercadopago", p_payment_id: paymentId,
+  }));
+  const accessToken = requireEnvironment("MERCADOPAGO_ACCESS_TOKEN");
   const mpResponse = await fetch(`https://api.mercadopago.com/v1/payments/${paymentId}`, {
     headers: { "Authorization": `Bearer ${accessToken}` },
   });
@@ -405,13 +404,39 @@ async function processPayment(
   if (orderError || !storefrontOrder) throw new Error("La orden de storefront no existe");
   if (storefrontOrder.total !== total) throw new Error("El total pagado no coincide con la orden");
 
-  const items = normalizeOrderItems(storefrontOrder.items);
-  const payer = asRecord(storefrontOrder.payer, "Comprador de orden inválido");
   const status = mapPaymentStatus(paymentData.status);
   const paymentMethod = typeof paymentData.payment_method_id === "string"
     ? paymentData.payment_method_id
     : null;
 
+  const replay = await lookupReplay();
+  if (replay) {
+    const action = classifyArchivedPayment(status);
+    if (action === "replay") return jsonResponse(req, replay, 200);
+    if (action === "refund") {
+      const { error } = await supabase.from("orders").update({
+        status: "refunded", payment_id: paymentId, payment_method_id: paymentMethod,
+        updated_at: new Date().toISOString(),
+      }).eq("id", storefrontOrderId);
+      if (error) throw error;
+    }
+    return jsonResponse(req, { success: true, status }, 200);
+  }
+  if (storefrontOrder.status === "cancelled") {
+    if (status !== "approved") return jsonResponse(req, { success: true, status: "cancelled" }, 200);
+
+    const { data: recorded, error } = await supabase.schema("erp").rpc("record_cancelled_storefront_payment", {
+      p_org: organizationId, p_order: storefrontOrderId, p_payment: paymentId, p_total: total,
+    });
+    if (error || recorded !== true) throw new Error("No se pudo registrar el pago para conciliación manual");
+    return jsonResponse(req, { success: true, status, requires_manual_reconciliation: true }, 200);
+  }
+  if (Deno.env.get("ERP_CHECKOUT_PAUSED") === "true") {
+    return jsonResponse(req, { error: "Procesamiento de pagos temporalmente pausado" }, 503);
+  }
+
+  const items = normalizeOrderItems(storefrontOrder.items);
+  const payer = asRecord(storefrontOrder.payer, "Comprador de orden inválido");
   if (status !== "approved") {
     if (storefrontOrder.status !== "approved" || status === "refunded") {
       const { error: updateError } = await supabase
@@ -422,7 +447,8 @@ async function processPayment(
           payment_method_id: paymentMethod,
           updated_at: new Date().toISOString(),
         })
-        .eq("id", storefrontOrderId);
+        .eq("id", storefrontOrderId)
+        .neq("status", "cancelled");
       if (updateError) throw updateError;
     }
     return jsonResponse(req, { success: true, status }, 200);
@@ -440,11 +466,15 @@ async function processPayment(
     const { data: existingSync, error: syncError } = await supabase.schema("erp")
       .from("storefront_payment_syncs")
       .select("id")
+      .eq("organization_id", organizationId)
+      .eq("provider", "mercadopago")
       .eq("storefront_order_id", storefrontOrderId)
       .eq("provider_payment_id", paymentId)
       .maybeSingle();
     if (syncError) throw syncError;
     if (!existingSync) {
+      const retired = await lookupReplay();
+      if (retired) return jsonResponse(req, retired, 200);
       throw new Error("El pago fue procesado antes de activar el ERP; requiere conciliación manual");
     }
   }
@@ -459,7 +489,7 @@ async function processPayment(
   const { data: result, error: processError } = await supabase.schema("erp").rpc(
     "process_mercadopago_payment",
     {
-      p_organization_id: requireUuidEnvironment("ERP_ORGANIZATION_ID"),
+      p_organization_id: organizationId,
       p_branch_id: requireUuidEnvironment("ERP_BRANCH_ID"),
       p_location_id: requireUuidEnvironment("ERP_STOREFRONT_LOCATION_ID"),
       p_storefront_order_id: storefrontOrderId,
@@ -479,6 +509,8 @@ async function processPayment(
     },
   );
   if (processError) {
+    const retired = await lookupReplay();
+    if (retired) return jsonResponse(req, retired, 200);
     console.error("Transactional payment processing failed", {
       paymentId,
       code: processError.code,
@@ -487,6 +519,9 @@ async function processPayment(
     throw new Error("La venta no pudo asentarse de forma transaccional");
   }
 
+  if (result && typeof result === "object" && result.requires_manual_reconciliation === true) {
+    return jsonResponse(req, { success: true, status, requires_manual_reconciliation: true }, 200);
+  }
   await sendConfirmationEmail(payer, items, total, paymentId);
   return jsonResponse(req, { success: true, status, result }, 200);
 }

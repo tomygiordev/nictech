@@ -5,7 +5,10 @@ import type { InvoiceKind, PosInvoiceSaleInput, PosRegister, PosSaleInput } from
 import { z } from "zod";
 
 export type CreateSaleRpcArgs = Database["erp"]["Functions"]["create_sale"]["Args"];
-export type CreateSaleWithInvoiceRpcArgs = Database["erp"]["Functions"]["create_sale_with_invoice"]["Args"];
+export type CreateSaleWithInvoiceRpcArgs = Database["erp"]["Functions"]["create_sale_with_invoice"]["Args"] & {
+  shipping_charged_ars?: number;
+  shipping_cost_ars?: number;
+};
 
 const client = () => {
   if (!supabase) throw new Error("El ERP no está configurado para conectarse a Supabase.");
@@ -107,9 +110,17 @@ export interface CreateSaleWithInvoiceResult {
 export const buildCreateSaleWithInvoiceRpcArgs = (input: PosInvoiceSaleInput): CreateSaleWithInvoiceRpcArgs => {
   const parsedInput = invoiceSaleSchema.parse(input);
   const base = buildCreateSaleRpcArgs(parsedInput);
+  const hasShipping = Boolean(parsedInput.shippingChargedArs || parsedInput.shippingCostArs);
   return deepCloneAndFreeze({
     ...base,
     target_invoice_kind: parsedInput.invoiceKind,
+    ...(hasShipping
+      ? {
+          target_reservation_batch_id: null,
+          shipping_charged_ars: parsedInput.shippingChargedArs ?? 0,
+          shipping_cost_ars: parsedInput.shippingCostArs ?? 0,
+        }
+      : {}),
   });
 };
 

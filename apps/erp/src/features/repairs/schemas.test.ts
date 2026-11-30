@@ -12,6 +12,7 @@ import {
 } from "./schemas";
 
 const validIntake = {
+  credential: { kind: "none" as const }, checklist: {}, checklistUnable: false, checklistReason: "", technicianId: "", dueAt: "",
   branchId: "758df8ed-05e9-48bf-a70a-29053d171a10",
   isNewCustomer: false,
   customerId: "c36c881e-d05e-4a81-9b39-f1f959afaf15",
@@ -46,7 +47,9 @@ describe("ingreso de reparación", () => {
   });
 
   it.each(["3812345", "38.123.456"])("acepta el DNI %s", (newCustomerDni) => {
-    expect(intakeFormSchema.safeParse({ ...validIntake, isNewCustomer: true, newCustomerName: "Ana Pérez", newCustomerDni }).success).toBe(true);
+    expect(intakeFormSchema.safeParse({
+      ...validIntake, isNewCustomer: true, newCustomerName: "Ana Pérez", newCustomerDni,
+    }).success).toBe(true);
   });
 
   it("acepta IMEI sin serie y rechaza identificadores que el servidor normaliza a vacío", () => {
@@ -70,19 +73,27 @@ describe("nota de reparación", () => {
   });
 });
 
-describe("mano de obra", () => {
-  const work = { description: " Diagnóstico de placa ", hours: "1.25", unitCost: "1250.50", confirmZeroCost: false };
+describe("trabajos del taller", () => {
+  const work = { description: " Diagnóstico de placa ", price: "1250.50", confirmZeroCost: false };
 
-  it("entrega horas y costo numéricos y rechaza horas cero, costo negativo y valores no finitos", () => {
-    expect(laborSchema.parse(work)).toMatchObject({ description: "Diagnóstico de placa", hours: 1.25, unitCost: 1250.5 });
-    expect(laborSchema.safeParse({ ...work, hours: "0", unitCost: "-1" }).error?.issues.map((issue) => issue.path[0])).toEqual(["hours", "unitCost"]);
-    expect(laborSchema.safeParse({ ...work, hours: "Infinity" }).success).toBe(false);
+  it("entrega descripción y precio numéricos sin horas y rechaza precio negativo o no finito", () => {
+    expect(laborSchema.parse(work)).toMatchObject({ description: "Diagnóstico de placa", price: 1250.5 });
+    expect(
+      laborSchema
+        .safeParse({ ...work, price: "-1" })
+        .error?.issues.map((issue) => issue.path[0]),
+    ).toEqual(["price"]);
+    expect(laborSchema.safeParse({ ...work, price: "Infinity" }).success).toBe(false);
   });
 
-  it("distingue costo vacío de cero aunque el checkbox esté confirmado", () => {
-    expect(laborSchema.safeParse({ ...work, unitCost: " ", confirmZeroCost: true }).error?.issues[0]?.path).toEqual(["unitCost"]);
-    expect(laborSchema.safeParse({ ...work, unitCost: "0" }).error?.issues[0]?.path).toEqual(["confirmZeroCost"]);
-    expect(laborSchema.parse({ ...work, unitCost: "0", confirmZeroCost: true }).unitCost).toBe(0);
+  it("distingue precio vacío de cero aunque el checkbox esté confirmado", () => {
+    expect(
+      laborSchema.safeParse({ ...work, price: " ", confirmZeroCost: true }).error?.issues[0]?.path,
+    ).toEqual(["price"]);
+    expect(
+      laborSchema.safeParse({ ...work, price: "0" }).error?.issues[0]?.path,
+    ).toEqual(["confirmZeroCost"]);
+    expect(laborSchema.parse({ ...work, price: "0", confirmZeroCost: true }).price).toBe(0);
   });
 });
 
@@ -135,12 +146,12 @@ describe("entrega de reparación", () => {
   };
 
   it("genera los términos de la póliza según los días elegidos y recorta campos válidos", () => {
-    expect(buildWarrantyTerms(30)).toBe("Garantía de 30 días sobre mano de obra y repuestos instalados en NicTech.");
+    expect(buildWarrantyTerms(30)).toBe("Garantía de 30 días sobre mano de obra y repuestos instalados en Nictech.");
     expect(deliverySchema.parse(validDelivery)).toEqual({
       recipientName: "Ana Pérez",
       documentSuffix: "1234",
       warrantyDays: 90,
-      warrantyTerms: "Garantía de 90 días sobre mano de obra y repuestos instalados en NicTech.",
+      warrantyTerms: "Garantía de 90 días sobre mano de obra y repuestos instalados en Nictech.",
     });
   });
 

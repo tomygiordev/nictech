@@ -111,6 +111,107 @@ afterEach(() => {
 });
 
 describe("listado de catálogo", () => {
+  it("incluye coincidencias de identificadores en la búsqueda del catálogo", async () => {
+    mock.rpc.mockImplementation((name: string) => Promise.resolve({
+      data: name === "search_catalog_identifier_products" ? [{ product_id: "abcd-1234" }] : totals,
+      error: null,
+    }));
+    render(<CatalogWorkspace />);
+    await screen.findByText(product.internal_name);
+    fireEvent.change(screen.getByPlaceholderText("Buscar por código o nombre..."), { target: { value: "789" } });
+    await waitFor(() => expect(mock.filters).toContainEqual(["products", "or", expect.stringContaining("id.in.(abcd-1234)")]));
+    expect(mock.rpc).toHaveBeenCalledWith("search_catalog_identifier_products", { p_search: "789" });
+  });
+  it("informa por producto una falla parcial de activación en lote", async () => {
+    const second = { ...product, id: "product-2", internal_name: "Cable", is_active: false };
+    mock.productsOverride = [product, second];
+    mock.rpc.mockImplementation((name: string) => Promise.resolve({
+      data: name === "set_products_active" ? [
+        { product_id: product.id, success: true, message: "Actualizado" },
+        { product_id: second.id, success: false, message: "Sin permiso" },
+      ] : totals,
+      error: null,
+    }));
+    render(<CatalogWorkspace />);
+    await screen.findByText("Cable");
+    fireEvent.click(screen.getByLabelText("Seleccionar todos los visibles"));
+    fireEvent.click(screen.getByRole("button", { name: "Activar (2)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirmar" }));
+    expect(await screen.findByText("Funda reforzada: Correcto · Actualizado")).toBeInTheDocument();
+    expect(screen.getByText("Cable: Falló · Sin permiso")).toBeInTheDocument();
+    expect(mock.rpc).toHaveBeenCalledWith("set_products_active", expect.objectContaining({
+      product_ids: [product.id, second.id], active: true,
+    }));
+  });
+
+  it("muestra el rechazo por maestro inactivo al intentar reactivar un producto", async () => {
+    const inactiveItem = { ...product, id: "product-inactive", internal_name: "Flex", is_active: false };
+    mock.productsOverride = [inactiveItem];
+    mock.rpc.mockImplementation((name: string) =>
+      Promise.resolve({
+        data:
+          name === "set_products_active"
+            ? [
+                {
+                  product_id: inactiveItem.id,
+                  success: false,
+                  message: "No se puede activar: la categoría está inactiva.",
+                },
+              ]
+            : name === "product_has_sales"
+              ? false
+              : totals,
+        error: null,
+      }),
+    );
+    render(<CatalogWorkspace />);
+    await screen.findByText("Flex");
+    fireEvent.click(screen.getByRole("button", { name: "Activar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirmar" }));
+    expect(
+      await screen.findByText(
+        "Flex: Falló · No se puede activar: la categoría está inactiva.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("muestra el rechazo por reservas activas y advierte por ventas al desactivar", async () => {
+    const reservedProduct = {
+      ...product,
+      id: "product-reserved",
+      internal_name: "Módulo OLED",
+      stock_balances: [],
+    };
+    mock.productsOverride = [reservedProduct];
+    mock.rpc.mockImplementation((name: string) =>
+      Promise.resolve({
+        data:
+          name === "product_has_sales"
+            ? true
+            : name === "set_products_active"
+              ? [
+                  {
+                    product_id: reservedProduct.id,
+                    success: false,
+                    message: "Tiene 3 unidades reservadas para reparaciones u órdenes",
+                  },
+                ]
+              : totals,
+        error: null,
+      }),
+    );
+    render(<CatalogWorkspace />);
+    await screen.findByText("Módulo OLED");
+    fireEvent.click(screen.getByRole("button", { name: "Desactivar" }));
+    expect(await screen.findByText(/Módulo OLED: Activo → Inactivo \(tiene ventas\)/))
+      .toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Confirmar" }));
+    expect(
+      await screen.findByText(
+        "Módulo OLED: Falló · Tiene 3 unidades reservadas para reparaciones u órdenes",
+      ),
+    ).toBeInTheDocument();
+  });
   it("muestra los cuatro totales de la RPC, no los de la página visible", async () => {
     render(<CatalogWorkspace />);
 
@@ -177,7 +278,10 @@ describe("listado de catálogo", () => {
       "get_catalog_kpis", expect.objectContaining({ search_text: "fundaazul" }),
     ));
     expect(mock.filters).toContainEqual([
-      "products", "or", "internal_name.ilike.%fundaazul%,internal_code.ilike.%fundaazul%",
+      "products",
+      "or",
+      "internal_name.ilike.%fundaazul%,internal_code.ilike.%fundaazul%,"
+        + "supplier_code.ilike.%fundaazul%,secondary_code.ilike.%fundaazul%",
     ]);
     await screen.findByText(product.internal_name);
   });
@@ -285,7 +389,7 @@ describe("listado de catálogo", () => {
 
     await vi.advanceTimersByTimeAsync(1);
     await vi.waitFor(() =>
-      expect(mock.rpc).toHaveBeenCalledExactlyOnceWith(
+      expect(mock.rpc).toHaveBeenCalledWith(
         "get_catalog_kpis",
         expect.objectContaining({ search_text: "funda" }),
       ),

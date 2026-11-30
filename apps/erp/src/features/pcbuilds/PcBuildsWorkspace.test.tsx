@@ -14,6 +14,8 @@ const PROJECT_1 = "44444444-4444-4444-8444-444444444444";
 const REVISION_1 = "55555555-5555-4555-8555-555555555555";
 const BATCH_1 = "66666666-6666-4666-8666-666666666666";
 const COMPLETION_1 = "77777777-7777-4777-8777-777777777777";
+const SPEC_VERSION_1 = "86300000-0000-4000-8000-000000000001";
+const RULE_SET_VERSION_1 = "86400000-0000-4000-8000-000000000001";
 
 const mock = vi.hoisted(() => ({
   projects: [] as PcBuildProjectOverview[],
@@ -188,6 +190,118 @@ afterEach(() => {
 });
 
 describe("PcBuildsWorkspace", () => {
+  it("muestra la carga y luego la lista vacía sin presentar un error", async () => {
+    let resolveProjects: (value: PcBuildProjectOverview[]) => void = () => undefined;
+    mock.listPcBuildProjects.mockImplementationOnce(() => new Promise<PcBuildProjectOverview[]>((resolve) => {
+      resolveProjects = resolve;
+    }));
+    renderWorkspace();
+    expect(screen.getByText("Cargando armados")).toBeInTheDocument();
+    expect(screen.queryByText("No hay proyectos de armado para mostrar.")).not.toBeInTheDocument();
+    resolveProjects([]);
+    expect(await screen.findByText("No hay proyectos de armado para mostrar.")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("carga la pantalla con datos mockeados y muestra estado vacío al filtrar sin coincidencias", async () => {
+    mock.projects = [
+      makeProject({
+        id: PROJECT_1,
+        title: "PC Workstation",
+        customer_name: "Ana Pérez",
+        total_components_cost: 320000,
+        components_count: 5,
+        current_state: "reserved",
+        latest_compatibility_outcome: "pass",
+      }),
+      makeProject({
+        id: "44444444-4444-4444-8444-444444444449",
+        title: "PC Edición",
+        customer_name: "Carlos Gómez",
+        total_components_cost: 480000,
+        components_count: 6,
+        current_state: "draft",
+        latest_compatibility_outcome: "warning",
+      }),
+    ];
+    renderWorkspace();
+    expect(await screen.findByText("PC Workstation")).toBeInTheDocument();
+    expect(screen.getByText("PC Edición")).toBeInTheDocument();
+    expect(screen.getByText("Ana Pérez")).toBeInTheDocument();
+    expect(screen.getByText("Carlos Gómez")).toBeInTheDocument();
+    expect(screen.getByText("2 Armados")).toBeInTheDocument();
+    expect(screen.getByText("Reservado")).toBeInTheDocument();
+    expect(screen.getByText("Advertencia")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Buscar armados por título, cliente, serie o ID"), {
+      target: { value: "Inexistente" },
+    });
+    expect(
+      screen.getByText("No hay proyectos de armado que coincidan con la búsqueda."),
+    ).toBeInTheDocument();
+  });
+
+  it("reutiliza spec y reglas del proyecto al crear una nueva revisión sin escribir UUIDs", async () => {
+    mock.projects = [
+      makeProject({
+        spec_version_id: SPEC_VERSION_1,
+        rule_set_version_id: RULE_SET_VERSION_1,
+      }),
+    ];
+    renderWorkspace();
+    await screen.findByText("PC Oficina Pro");
+
+    fireEvent.click(screen.getByRole("button", { name: /Detalle/i }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByLabelText(/Versión de especificación/i)).toHaveValue(SPEC_VERSION_1);
+    expect(within(dialog).getByLabelText(/Versión de reglas/i)).toHaveValue(RULE_SET_VERSION_1);
+
+    // Aunque se limpien los campos opcionales, toma las versiones actuales del proyecto.
+    fireEvent.change(within(dialog).getByLabelText(/Versión de especificación/i), {
+      target: { value: "" },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/Versión de reglas/i), {
+      target: { value: "" },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/Producto/i), {
+      target: { value: PRODUCT_1 },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Crear revisión" }));
+
+    await waitFor(() => {
+      expect(mock.createPcBuildRevision).toHaveBeenCalledWith(
+        expect.objectContaining({
+          projectId: PROJECT_1,
+          specVersionId: SPEC_VERSION_1,
+          ruleSetVersionId: RULE_SET_VERSION_1,
+        }),
+      );
+    });
+  });
+
+  it("permite reintentar ante error del listado", async () => {
+    mock.listPcBuildProjects.mockRejectedValueOnce(new Error("Error de red"));
+    renderWorkspace();
+    expect(await screen.findByText("No se pudieron cargar los armados")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Reintentar" }));
+    expect(await screen.findByText("PC Oficina Pro")).toBeInTheDocument();
+  });
+
+  it("mantiene proyectos visibles si fallan las opciones del formulario", async () => {
+    mock.listPcBuildFormOptions.mockRejectedValueOnce(new Error("sin acceso al catálogo"));
+    renderWorkspace();
+    expect(await screen.findByText("PC Oficina Pro")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Nuevo armado/i }));
+    expect(within(screen.getByRole("dialog")).getByRole("alert")).toHaveTextContent("sin acceso al catálogo");
+  });
+
+  it("carga proyectos con permiso de lectura sin consultar opciones de gestión", async () => {
+    renderWorkspace(["pc_builds.view"]);
+    expect(await screen.findByText("PC Oficina Pro")).toBeInTheDocument();
+    expect(mock.listPcBuildFormOptions).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: /Nuevo armado/i })).toBeDisabled();
+  });
+
   it("muestra el título en español 'Armados de PC' sin texto en inglés", async () => {
     renderWorkspace();
     await waitFor(() => expect(screen.getByText("PC Oficina Pro")).toBeInTheDocument());
@@ -239,10 +353,17 @@ describe("PcBuildsWorkspace", () => {
     fireEvent.change(customerSelect, { target: { value: CUSTOMER_1 } });
     fireEvent.change(titleInput, { target: { value: "PC Gamer 4K" } });
     fireEvent.change(productSelect, { target: { value: PRODUCT_1 } });
+    mock.createPcBuildAtomic.mockRejectedValueOnce(new Error("Failed to fetch"));
     fireEvent.click(within(dialog).getByRole("button", { name: /Crear armado/i }));
+    await waitFor(() => expect(mock.createPcBuildAtomic).toHaveBeenCalledTimes(1));
+    await within(dialog).findByRole("alert");
+    fireEvent.click(within(dialog).getByRole("button", { name: /Crear armado/i }));
+    await waitFor(() => expect(mock.createPcBuildAtomic).toHaveBeenCalledTimes(2));
+    expect(mock.createPcBuildAtomic.mock.calls[0][0]).toEqual(mock.createPcBuildAtomic.mock.calls[1][0]);
 
     await waitFor(() => {
       expect(mock.createPcBuildAtomic).toHaveBeenCalledWith({
+        operationKey: expect.stringMatching(/^pc-build-/),
         branchId: BRANCH_1,
         customerId: CUSTOMER_1,
         title: "PC Gamer 4K",
@@ -261,6 +382,9 @@ describe("PcBuildsWorkspace", () => {
         reason: undefined,
       });
     });
+    expect(
+      await screen.findByText("Armado creado. Compatibilidad inicial: Compatible."),
+    ).toBeInTheDocument();
   });
 
   it("la prueba no tiene resultados precargados, exige elegir resultado en cada ítem y envía el payload esperado", async () => {

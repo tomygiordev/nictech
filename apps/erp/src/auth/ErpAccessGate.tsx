@@ -98,7 +98,7 @@ export const ErpAccessGate = ({ permission, children }: ErpAccessGateProps) => {
               <Lock size={24} />
             </div>
             <h2 style={{ fontSize: "20px", fontWeight: 700, margin: "0 0 6px 0", color: "var(--text-main)" }}>
-              Ingreso NicTech ERP
+              Ingreso Nictech ERP
             </h2>
             <p style={{ fontSize: "13px", color: "var(--text-muted)", margin: 0 }}>
               Iniciá sesión con tus credenciales autorizadas de operador.

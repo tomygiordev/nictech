@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   useFieldArray,
   useForm,
@@ -334,6 +334,7 @@ export const PcBuildsWorkspace = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [feedback, setFeedback] = useState<{ type: "success" | "error" | "info"; message: string } | null>(null);
   const [formOptions, setFormOptions] = useState<PcBuildFormOptions>(emptyFormOptions);
+  const [formOptionsError, setFormOptionsError] = useState<string | null>(null);
 
   // Plantillas de testeo final
   const [testTemplates, setTestTemplates] = useState<PcTestTemplateVersionOption[]>([]);
@@ -357,6 +358,11 @@ export const PcBuildsWorkspace = () => {
     control: createForm.control,
     name: "components",
   });
+  const {
+    getValues: getCreateValues,
+    setValue: setCreateValue,
+    reset: resetCreateValues,
+  } = createForm;
 
   // Detalle: formularios y estados por etapa
   const [detailReason, setDetailReason] = useState("");
@@ -368,6 +374,7 @@ export const PcBuildsWorkspace = () => {
       components: [emptyDraft()],
     },
   });
+  const { reset: resetRevValues } = revForm;
   const revComponents = useFieldArray({
     control: revForm.control,
     name: "components",
@@ -379,6 +386,7 @@ export const PcBuildsWorkspace = () => {
       locationId: "",
     },
   });
+  const { reset: resetReserveValues } = reserveForm;
 
   const [testTemplateVersionId, setTestTemplateVersionId] = useState("");
   const [testChecks, setTestChecks] = useState<Record<string, PcTestCheckResult>>({});
@@ -393,6 +401,7 @@ export const PcBuildsWorkspace = () => {
       warrantyConditions: "",
     },
   });
+  const { reset: resetCompleteValues } = completeForm;
 
   const [costs, setCosts] = useState<PcBuildCostLine[] | null>(null);
   const [detailPending, setDetailPending] = useState<string | null>(null);
@@ -460,23 +469,36 @@ export const PcBuildsWorkspace = () => {
     }
   }, []);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (): Promise<PcBuildProjectOverview[]> => {
     setLoading(true);
     setError(null);
     try {
-      const [rows, options] = await Promise.all([listPcBuildProjects(), listPcBuildFormOptions()]);
+      const rows = await listPcBuildProjects();
       setProjects(rows);
-      setFormOptions(options);
-      if (options.branches.length === 1 && !createForm.getValues("branchId")) {
-        createForm.setValue("branchId", options.branches[0].id);
+      if (canManage) {
+        try {
+          const options = await listPcBuildFormOptions();
+          setFormOptions(options);
+          setFormOptionsError(null);
+          if (options.branches.length === 1 && !getCreateValues("branchId")) {
+            setCreateValue("branchId", options.branches[0].id);
+          }
+        } catch (err) {
+          setFormOptions(emptyFormOptions());
+          setFormOptionsError(
+            toUserMessage(err, "No se pudieron cargar los datos para crear armados."),
+          );
+        }
+        await loadTestTemplates();
       }
-      await loadTestTemplates();
+      return rows;
     } catch (err) {
       setError(toUserMessage(err, "No se pudieron cargar los proyectos de armado."));
+      return [];
     } finally {
       setLoading(false);
     }
-  }, [createForm, loadTestTemplates]);
+  }, [canManage, getCreateValues, loadTestTemplates, setCreateValue]);
 
   useEffect(() => {
     void refresh();
@@ -537,7 +559,7 @@ export const PcBuildsWorkspace = () => {
   }, [compatibilityProjectId, compatibilityRevisionId, compatibilityOutcome, compatibilityCheckedAt]);
 
   const resetCreateForm = useCallback(() => {
-    createForm.reset({
+    resetCreateValues({
       branchId: formOptions.branches.length === 1 ? formOptions.branches[0].id : "",
       customerId: "",
       title: "",
@@ -546,7 +568,7 @@ export const PcBuildsWorkspace = () => {
       components: [emptyDraft()],
     });
     setCreateError(null);
-  }, [createForm, formOptions.branches]);
+  }, [formOptions.branches, resetCreateValues]);
 
   const openCreateModal = () => {
     if (!canManage) return;
@@ -564,6 +586,7 @@ export const PcBuildsWorkspace = () => {
     setSelectedId(project.id);
     setCosts(null);
     setDetailError(null);
+    setDetailReason("");
     setActiveDetailStep(nextBuildStep(project));
     setTestTemplateVersionId((current) =>
       current && testTemplates.some((tpl) => tpl.id === current) ? current : defaultTestTemplateId,
@@ -571,8 +594,13 @@ export const PcBuildsWorkspace = () => {
     setTestChecks({});
     setTestNotes("");
     setTestFieldErrors({});
-    reserveForm.reset({ expiresAt: defaultReserveExpires(), locationId: "" });
-    completeForm.reset({
+    resetRevValues({
+      specVersionId: project.spec_version_id ?? "",
+      ruleSetVersionId: project.rule_set_version_id ?? "",
+      components: [emptyDraft()],
+    });
+    resetReserveValues({ expiresAt: defaultReserveExpires(), locationId: "" });
+    resetCompleteValues({
       serial: "",
       warrantyDays: "",
       warrantyConditions: "",
@@ -592,6 +620,7 @@ export const PcBuildsWorkspace = () => {
     });
   }, [projects, search]);
 
+  const createOperation = useRef<{ signature: string; key: string } | null>(null);
   const handleCreateBuild = async (values: CreatePcBuildFormInput) => {
     if (!canManage) {
       setCreateError(NO_MANAGE_PERMISSION);
@@ -601,7 +630,12 @@ export const PcBuildsWorkspace = () => {
     setFeedback(null);
 
     try {
+      const signature = JSON.stringify(values);
+      if (createOperation.current?.signature !== signature) {
+        createOperation.current = { signature, key: `pc-build-${crypto.randomUUID()}` };
+      }
       const result = await createPcBuildAtomic({
+        operationKey: createOperation.current.key,
         branchId: values.branchId,
         customerId: values.customerId,
         title: values.title,
@@ -609,14 +643,20 @@ export const PcBuildsWorkspace = () => {
         components: toComponentInputs(values.components),
         reason: values.reason ? values.reason : undefined,
       });
+      createOperation.current = null;
       setFeedback({
         type: "success",
-        message: `Armado creado. Compatibilidad inicial: ${result.compatibility_outcome ?? "sin resultado"}.`,
+        message: `Armado creado. Compatibilidad inicial: ${compatLabel(result.compatibility_outcome)}.`,
       });
       setIsModalOpen(false);
       resetCreateForm();
-      await refresh();
-      setSelectedId(result.project_id);
+      const refreshedRows = await refresh();
+      const createdProject = refreshedRows.find((row) => row.id === result.project_id);
+      if (createdProject) {
+        openProjectDetail(createdProject);
+      } else {
+        setSelectedId(result.project_id);
+      }
     } catch (err) {
       setCreateError(toUserMessage(err, "No se pudo crear el armado."));
     }
@@ -656,8 +696,8 @@ export const PcBuildsWorkspace = () => {
       if (!selected) return null;
       const revisionId = await createPcBuildRevision({
         projectId: selected.id,
-        specVersionId: values.specVersionId ? values.specVersionId : null,
-        ruleSetVersionId: values.ruleSetVersionId ? values.ruleSetVersionId : null,
+        specVersionId: values.specVersionId.trim() || selected.spec_version_id || null,
+        ruleSetVersionId: values.ruleSetVersionId.trim() || selected.rule_set_version_id || null,
         configuration: { platform: "desktop_custom", created_via: "erp_workspace" },
         components,
         reason: detailReason.trim() ? detailReason.trim() : undefined,
@@ -907,8 +947,13 @@ export const PcBuildsWorkspace = () => {
               <tbody>
                 {filteredProjects.length === 0 ? (
                   <tr>
-                    <td colSpan={7} style={{ textAlign: "center", padding: "32px", color: "var(--text-muted)" }}>
-                      No hay proyectos de armado para mostrar.
+                    <td
+                      colSpan={7}
+                      style={{ textAlign: "center", padding: "32px", color: "var(--text-muted)" }}
+                    >
+                      {projects.length === 0
+                        ? "No hay proyectos de armado para mostrar."
+                        : "No hay proyectos de armado que coincidan con la búsqueda."}
                     </td>
                   </tr>
                 ) : (
@@ -1176,6 +1221,17 @@ export const PcBuildsWorkspace = () => {
                   Crea una versión nueva con los componentes del constructor. La reserva posterior debe
                   coincidir exactamente con esta revisión.
                 </p>
+                {formOptionsError && (
+                  <StatePanel
+                    type="error"
+                    message={formOptionsError}
+                    action={
+                      <button type="button" className="btn-secondary" onClick={() => void refresh()}>
+                        Reintentar
+                      </button>
+                    }
+                  />
+                )}
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px", marginBottom: "8px" }}>
                   <Field
                     label="Versión de especificación (opcional)"
@@ -1240,6 +1296,24 @@ export const PcBuildsWorkspace = () => {
                 <p style={{ margin: "4px 0 8px", fontSize: "12px", color: "var(--text-muted)" }}>
                   Se reservan los componentes de la última revisión guardada.
                 </p>
+                {formOptionsError && (
+                  <StatePanel
+                    type="error"
+                    message={formOptionsError}
+                    action={
+                      <button type="button" className="btn-secondary" onClick={() => void refresh()}>
+                        Reintentar
+                      </button>
+                    }
+                  />
+                )}
+                {!formOptionsError
+                  && formOptions.locations.filter((loc) => loc.branch_id === selected.branch_id).length === 0 && (
+                    <StatePanel
+                      type="info"
+                      message="No hay ubicaciones activas disponibles en la sucursal del armado."
+                    />
+                )}
                 <Field label="Ubicación de stock" required error={reserveForm.formState.errors.locationId?.message}>
                   {(a11y) => (
                     <select {...a11y} {...reserveForm.register("locationId")} className="erp-form-input" disabled={!canManage}>
@@ -1487,15 +1561,21 @@ export const PcBuildsWorkspace = () => {
                 {costs && (
                   <div style={{ marginTop: "4px", fontSize: "12px" }}>
                     <strong>Costos registrados ({costs.length}):</strong>
-                    <ul style={{ margin: "4px 0 0", paddingLeft: "18px" }}>
-                      {costs.map((c) => (
-                        <li key={c.component_id}>
-                          <span style={{ fontFamily: "monospace" }}>{shortId(c.component_id)}</span>
-                          {" • "}
-                          {c.quantity} u. • {formatCurrency(c.unit_cost_snapshot, "ARS")}
-                        </li>
-                      ))}
-                    </ul>
+                    {costs.length === 0 ? (
+                      <p style={{ margin: "4px 0 0", color: "var(--text-muted)" }}>
+                        No hay líneas de costo registradas para este armado.
+                      </p>
+                    ) : (
+                      <ul style={{ margin: "4px 0 0", paddingLeft: "18px" }}>
+                        {costs.map((c) => (
+                          <li key={c.component_id}>
+                            <span style={{ fontFamily: "monospace" }}>{shortId(c.component_id)}</span>
+                            {" • "}
+                            {c.quantity} u. • {formatCurrency(c.unit_cost_snapshot, "ARS")}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                   </div>
                 )}
               </div>
@@ -1610,6 +1690,9 @@ export const PcBuildsWorkspace = () => {
           style={{ display: "flex", flexDirection: "column", gap: "12px" }}
         >
           <FormError message={createError} onDismiss={() => setCreateError(null)} />
+          {formOptionsError && <StatePanel type="error" message={formOptionsError} action={
+            <button type="button" className="btn-secondary" onClick={() => void refresh()}>Reintentar</button>
+          } />}
 
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
             <Field

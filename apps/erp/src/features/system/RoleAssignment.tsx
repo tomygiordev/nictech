@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
+import { useSetupStepGuard } from "./useSetupStepGuard";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { roleAssignmentSchema, type RoleAssignmentValues } from "./roleAssignmentSchema";
 import { useErpAuth } from "../../auth/ErpAuthContext";
@@ -35,6 +36,7 @@ export const RoleAssignment = ({ users }: { users: SystemUser[] }) => {
       roleId: "",
     },
   });
+  useSetupStepGuard(form.formState.isDirty || form.formState.isSubmitting);
 
   const now = Date.now();
   const activeAssignments = assignments.filter((assignment) =>
@@ -111,6 +113,7 @@ export const RoleAssignment = ({ users }: { users: SystemUser[] }) => {
       !assignableUsers.some((user) => user.id === values.profileId)) return;
     try {
       await assignProfileRole(values.profileId, values.roleId);
+      form.reset(values);
       await queryClient.invalidateQueries({ queryKey: assignmentsKey });
       setMessage(
         "Rol actualizado. El operador debe volver a iniciar sesión para renovar sus permisos.",

@@ -9,7 +9,9 @@ import { storefrontSupabase } from '@/integrations/supabase/types.extensions';
 import { hasValidDiscount } from '@/lib/pricing';
 import { pickPrimaryImage } from '@/lib/product-gallery';
 import { useStorefrontPromotionPrices } from '@/hooks/use-storefront-promotion-prices';
+import { useStorefrontProductDisplay } from '@/hooks/use-storefront-product-display';
 import { resolveDisplayPrice } from '@/lib/promo-pricing';
+import type { StockDisplayMode } from '@/lib/web-stock-display';
 
 interface Category {
   id: string;
@@ -31,7 +33,9 @@ interface Product {
   legacy_original_price?: number | null;
   sale_expires_at?: string | null;
   legacy_sale_expires_at?: string | null;
-  stock: number;
+  displayStock?: number | null;
+  isAvailable?: boolean;
+  isPurchasable?: boolean;
   image_url: string | null;
   additional_images: string[] | null;
   description: string | null;
@@ -42,6 +46,8 @@ interface Product {
   hasVariants?: boolean;
   variantPrices?: number[];
   activeVariants?: ProductVariantSummary[];
+  isFeatured?: boolean;
+  stockDisplayMode?: StockDisplayMode;
 }
 
 export const Combos = () => {
@@ -53,9 +59,9 @@ export const Combos = () => {
     const fetchCombos = async () => {
       const { data, error } = await storefrontSupabase
         .from('products')
-        .select('id, name, category_id, price, price_usd, stock, image_url, additional_images, description, tags, condition, original_price, sale_expires_at, category:categories(id, name), product_variants(*)')
+        .select('id, name, category_id, price, price_usd, image_url, additional_images, description, tags, ' +
+          'condition, original_price, sale_expires_at, category:categories(id, name), product_variants(id, price, is_active, image_url)')
         .eq('is_active', true)
-        .gt('stock', 0)
         .order('created_at', { ascending: false });
 
       if (data) {
@@ -70,8 +76,7 @@ export const Combos = () => {
             name: item.name,
             category_id: item.category_id,
             price: item.price,
-            stock: item.stock,
-            image_url: pickPrimaryImage(item.image_url, item.product_variants),
+              image_url: pickPrimaryImage(item.image_url, item.product_variants),
             additional_images: item.additional_images || [],
             description: item.description,
             category: item.category,
@@ -101,6 +106,7 @@ export const Combos = () => {
 
   const productIds = useMemo(() => products.map((product) => product.id), [products]);
   const { index: promotionIndex } = useStorefrontPromotionPrices(productIds);
+  const { index: displayIndex, isLoading: isDisplayLoading } = useStorefrontProductDisplay(productIds);
 
   const resolvedProducts = useMemo(() => {
     return products.map((product) => {
@@ -141,6 +147,7 @@ export const Combos = () => {
         ? cheapestVariant.saleExpiresAt
         : resolvedBase.saleExpiresAt;
 
+      const displayMeta = displayIndex?.get(product.id);
       return {
         ...product,
         legacy_price: product.price,
@@ -150,9 +157,14 @@ export const Combos = () => {
         original_price: resolvedOriginalPrice,
         sale_expires_at: resolvedSaleExpiresAt,
         variantPrices,
+        isFeatured: displayMeta?.is_featured ?? false,
+        stockDisplayMode: displayMeta?.stock_display_mode ?? 'availability',
+        displayStock: displayMeta?.display_stock ?? null,
+        isAvailable: displayMeta?.is_available === true,
+        isPurchasable: displayMeta?.is_purchasable === true,
       };
     });
-  }, [products, promotionIndex]);
+  }, [products, promotionIndex, displayIndex]);
 
   const resolvedSelectedProduct = useMemo(
     () =>
@@ -209,7 +221,7 @@ export const Combos = () => {
         {/* Catalog */}
         <section className="py-8 bg-background">
           <div className="container-main max-w-5xl">
-            {loading ? (
+            {loading || isDisplayLoading ? (
               <div className="flex items-center justify-center py-20">
                 <Loader2 className="h-8 w-8 animate-spin text-primary" />
               </div>
@@ -252,7 +264,11 @@ export const Combos = () => {
                       price_usd={product.price_usd}
                       original_price={product.original_price}
                       sale_expires_at={product.sale_expires_at}
-                      stock={product.stock}
+                      displayStock={product.displayStock ?? null}
+                      isAvailable={product.isAvailable ?? false}
+                      isPurchasable={product.isPurchasable === true}
+                      stockDisplayMode={product.stockDisplayMode}
+                      isFeatured={product.isFeatured}
                       image_url={product.image_url || undefined}
                       description={product.description || undefined}
                       category={product.category?.name || 'Varios'}
@@ -274,6 +290,7 @@ export const Combos = () => {
         isOpen={!!resolvedSelectedProduct}
         onClose={() => setSelectedProduct(null)}
         promotionIndex={promotionIndex}
+        stockDisplayMode={resolvedSelectedProduct?.stockDisplayMode}
       />
     </>
   );

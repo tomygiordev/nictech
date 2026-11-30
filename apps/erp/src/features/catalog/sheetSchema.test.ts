@@ -33,6 +33,10 @@ describe("esquema de ficha", () => {
     expect(catalogSheetSchema.safeParse({ ...base, isNew: false, brand: "", category: "", cost: "" }).success).toBe(true);
     expect(catalogSheetSchema.safeParse({ ...base, price: "1.001" }).success).toBe(false);
   });
+  it("permite editar productos con costo existente de cuatro decimales", () => {
+    expect(catalogSheetSchema.safeParse({ ...base, isNew: false, cost: "12.3456" }).success).toBe(true);
+    expect(catalogSheetSchema.safeParse({ ...base, isNew: false, cost: "12.34567" }).success).toBe(false);
+  });
   it("normaliza espacios del nombre sugerido", () => {
     expect(suggestCatalogName("Funda", "  Genérico  ", " iPhone 13 ")).toBe("Funda Genérico iPhone 13");
   });

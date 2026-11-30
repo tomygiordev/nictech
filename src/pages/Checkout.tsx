@@ -11,6 +11,7 @@ import { useCart, type AuthoritativeCartPrice } from '@/contexts/CartContext';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
 import { checkoutPayerSchema } from '@/lib/checkout-payer';
+import { nextCheckoutAttemptId } from '@/lib/checkout-attempt';
 
 type PaymentMethod = 'mercadopago' | 'card';
 type DeliveryMethod = 'pickup_urdinarrain' | 'shipping';
@@ -74,7 +75,7 @@ const Checkout = () => {
         setInitialValidationDone(true);
         if (validationError) toast.error(validationError);
         if (removedItems.length > 0) {
-          toast.error(`Productos sin stock removidos: ${removedItems.join(', ')}`);
+          toast.error(`Productos no disponibles retirados: ${removedItems.join(', ')}`);
         }
         if (adjustedItems.length > 0) {
           toast.info(`Se actualizó el precio o la cantidad de: ${adjustedItems.join(', ')}. Revisá antes de pagar.`);
@@ -172,7 +173,7 @@ const Checkout = () => {
     setPayerErrors({});
     setLoading(true);
     try {
-      // ── Final stock validation before payment ──
+      // ── Revalidación del carrito antes del pago ──
       const { removedItems, adjustedItems, validationError } = await validateCart();
 
       if (validationError) {
@@ -192,7 +193,7 @@ const Checkout = () => {
         return;
       }
 
-      // All stock is valid — proceed with payment
+      // El servidor comprueba el stock al crear la preferencia
       const { data, error } = await supabase.functions.invoke('create-mercadopago-preference', {
         body: {
           checkout_id: checkoutIdRef.current,
@@ -234,6 +235,7 @@ const Checkout = () => {
       if (typeof error === 'object' && error !== null && 'context' in error && error.context instanceof Response) {
         try {
           const body: unknown = await error.context.json();
+          checkoutIdRef.current = nextCheckoutAttemptId(checkoutIdRef.current, body, () => crypto.randomUUID());
           if (error.context.status === 409 && body && typeof body === 'object' && 'items' in body && Array.isArray(body.items)) {
             const prices: AuthoritativeCartPrice[] = [];
             for (const item of body.items as unknown[]) {
@@ -257,6 +259,7 @@ const Checkout = () => {
             'No se pudo obtener el precio vigente. Intentá nuevamente o contactá al local.',
             'El precio del producto tiene más de dos decimales o está fuera de rango. Contactá al local.',
             'Los pagos están momentáneamente pausados. Intentá nuevamente en unos minutos.',
+            'Mercado Pago no pudo iniciar el pago',
           ]);
           if (body && typeof body === 'object' && 'error' in body && typeof body.error === 'string' && safeMessages.has(body.error)) {
             errorMessage = body.error;

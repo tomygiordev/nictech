@@ -5,7 +5,7 @@ const CHECK_ERROR = "No se pudo buscar actualizaciones. Revisá la conexión.";
 const INSTALL_ERROR = "No se pudo reiniciar para instalar la actualización.";
 
 function logUpdateError(error) {
-  console.error("Error al actualizar NicTech ERP:", error);
+  console.error("Error al actualizar Nictech ERP:", error);
 }
 
 function startUpdateChecks({ app, dialog, shell, getWindow, isPortable, onStatus = () => {}, loadUpdater = () => require("electron-updater").autoUpdater }) {
@@ -40,10 +40,10 @@ function startUpdateChecks({ app, dialog, shell, getWindow, isPortable, onStatus
 
       const { response } = await dialog.showMessageBox(window, {
         type: "info",
-        title: "Actualización de NicTech ERP",
+        title: "Actualización de Nictech ERP",
         message: isPortable
-          ? `Hay una nueva versión de NicTech ERP (v${version}). Descargá el instalador desde GitHub.`
-          : `Hay una nueva versión de NicTech ERP (v${version}) lista. ¿Reiniciar ahora para actualizar?`,
+          ? `Hay una nueva versión de Nictech ERP (v${version}). Descargá el instalador desde GitHub.`
+          : `Hay una nueva versión de Nictech ERP (v${version}) lista. ¿Reiniciar ahora para actualizar?`,
         buttons: [isPortable ? "Abrir descargas" : "Reiniciar ahora", "Más tarde"],
         defaultId: 0,
         cancelId: 1,

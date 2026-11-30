@@ -4,18 +4,88 @@ import "@testing-library/jest-dom/vitest";
 import { CatalogSheetModal } from "./CatalogSheetModal";
 import type { DbCatalogProduct, MasterLocation } from "./schemas";
 
-const mock = vi.hoisted(() => ({ rpc: vi.fn(), upload: vi.fn(), publicUrl: vi.fn(), loadError: null as { code: string; message: string } | null }));
-const color = { id: "60000000-0000-4000-8000-000000000006", name: "Negro" };
-vi.mock("../../lib/supabase", () => ({ supabase: {
-  rpc: mock.rpc,
-  from: (table: string) => {
-    const result = { data: table === "colors" ? [color] : [], error: mock.loadError };
-    const chain = { select: () => chain, eq: () => chain, order: () => Promise.resolve(result),
-      then: (resolve: (value: typeof result) => unknown, reject: (error: unknown) => unknown) => Promise.resolve(result).then(resolve, reject) };
-    return chain;
+const mock = vi.hoisted(() => ({
+  rpc: vi.fn(),
+  upload: vi.fn(),
+  publicUrl: vi.fn(),
+  loadError: null as { code: string; message: string } | null,
+  barcodeLookups: 0,
+  hasSales: false,
+  costData: { direct_cost: 50, effective_cost: 50 } as {
+    direct_cost: number;
+    effective_cost: number;
   },
-  storage: { from: () => ({ upload: mock.upload, getPublicUrl: mock.publicUrl }) },
-} }));
+  costComponents: [] as Array<{ concept: string; amount: number }>,
+  types: [] as Array<{
+    id: string;
+    name: string;
+    code?: string;
+    sheet_template: string;
+    product_type_attributes: Array<{
+      key: string;
+      label: string;
+      kind: string;
+      options: string[];
+      required: boolean;
+      position: number;
+      is_active: boolean;
+    }>;
+  }>,
+}));
+const supplier = {
+  id: "80000000-0000-4000-8000-000000000008",
+  display_name: "Distribuidor",
+  is_active: true,
+};
+const red = { id: "70000000-0000-4000-8000-000000000007", name: "Rojo" };
+const color = { id: "60000000-0000-4000-8000-000000000006", name: "Negro" };
+vi.mock("../../lib/supabase", () => ({
+  supabase: {
+    rpc: (name: string, args: unknown) => {
+      if (name === "get_catalog_sheet_cost") {
+        return Promise.resolve({ data: mock.costData, error: null });
+      }
+      if (name === "product_has_sales") {
+        return Promise.resolve({ data: mock.hasSales, error: null });
+      }
+      if (name === "list_catalog_suppliers") {
+        return Promise.resolve({ data: [supplier], error: null });
+      }
+      return mock.rpc(name, args);
+    },
+    from: (table: string) => {
+      const result = {
+        data:
+          table === "colors"
+            ? [color, red]
+            : table === "product_types"
+              ? mock.types
+              : table === "product_cost_components"
+                ? mock.costComponents
+                : [],
+        error: mock.loadError,
+      };
+      const chain = {
+        select: () => chain,
+        eq: () => chain,
+        order: () => Promise.resolve(result),
+        limit: () => {
+          mock.barcodeLookups += 1;
+          return Promise.resolve({
+            data: mock.barcodeLookups === 1 ? [{ id: "used" }] : [],
+            error: null,
+          });
+        },
+        then: (
+          resolve: (value: typeof result) => unknown,
+          reject: (error: unknown) => unknown,
+        ) => Promise.resolve(result).then(resolve, reject),
+      };
+      return chain;
+    },
+    storage: { from: () => ({ upload: mock.upload, getPublicUrl: mock.publicUrl }) },
+  },
+}));
 const category = { id: "10000000-0000-4000-8000-000000000001", code: "ACC", name: "Accesorios" };
 const brand = { id: "20000000-0000-4000-8000-000000000002", code: "GEN", name: "Genérico" };
 const product: DbCatalogProduct = { id: "90000000-0000-4000-8000-000000000009", internal_code: "ACC-001", internal_name: "Cable USB", public_name: null, public_description: "Anterior", category_id: category.id, brand_id: brand.id, base_sale_price: 100, tax_rate_percent: 21, is_active: true, item_kind: "product", inventory_tracking: "quantity", created_at: "2026-01-01", updated_at: "2026-01-01T00:00:00.123456+00:00", sheet_template: "accesorio", web_status: "draft", media_initialized: true };
@@ -30,9 +100,168 @@ const addColor = () => {
   fireEvent.click(screen.getByRole("button", { name: "Agregar color" }));
 };
 const save = () => fireEvent.click(screen.getByRole("button", { name: "Guardar ficha" }));
-beforeEach(() => { mock.loadError = null; mock.rpc.mockReset(); mock.upload.mockReset(); mock.publicUrl.mockReset(); mock.rpc.mockResolvedValue({ data: {}, error: null }); });
+beforeEach(() => {
+  mock.loadError = null;
+  mock.barcodeLookups = 0;
+  mock.hasSales = false;
+  mock.costData = { direct_cost: 50, effective_cost: 50 };
+  mock.costComponents = [];
+  mock.types = [];
+  mock.rpc.mockReset();
+  mock.upload.mockReset();
+  mock.publicUrl.mockReset();
+  mock.rpc.mockResolvedValue({ data: {}, error: null });
+});
 afterEach(cleanup);
 describe("ficha guiada", () => {
+  it("permite volver de un tipo personalizado al tipo base con la misma plantilla", async () => {
+    const custom = "10000000-0000-4000-8000-000000000023";
+    const builtin = "10000000-0000-4000-8000-000000000024";
+    mock.types = [
+      { id: custom, name: "Cargador", sheet_template: "accesorio", product_type_attributes: [] },
+      { id: builtin, name: "Accesorio", code: "SHEET-ACCESORIO", sheet_template: "accesorio", product_type_attributes: [] },
+    ];
+    renderSheet({ ...product, product_type_id: custom });
+    await screen.findByRole("option", { name: "Cargador" });
+    fireEvent.change(screen.getByLabelText("Tipo (obligatorio)"), { target: { value: "accesorio" } });
+    save();
+    expect(await screen.findByText(/Tipo: Cargador → Accesorio/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
+    await waitFor(() => expect(mock.rpc).toHaveBeenCalledWith("save_catalog_product_sheet", expect.objectContaining({
+      payload: expect.objectContaining({ product_type_id: builtin, sheet_template: "accesorio" }),
+    })));
+  });
+  it("muestra atributos de un tipo con plantilla de accesorio", async () => {
+    const id = "10000000-0000-4000-8000-000000000023";
+    mock.types = [{ id, name: "Cargador", sheet_template: "accesorio", product_type_attributes: [{
+      key: "potencia", label: "Potencia", kind: "number", options: [], required: true, position: 1, is_active: true,
+    }] }];
+    renderSheet();
+    await screen.findByRole("option", { name: "Cargador" });
+    fill();
+    fireEvent.change(screen.getByLabelText("Tipo (obligatorio)"), { target: { value: `custom:${id}` } });
+    fireEvent.change(screen.getByLabelText("Potencia (obligatorio)"), { target: { value: "20" } });
+    save();
+    await waitFor(() => expect(mock.rpc).toHaveBeenCalledWith("save_catalog_product_sheet", expect.objectContaining({
+      payload: expect.objectContaining({ product_type_id: id, sheet_template: "accesorio", type_attributes: { potencia: 20 } }),
+    })));
+  });
+  it("muestra los atributos del tipo genérico elegido y los guarda", async () => {
+    const id = "10000000-0000-4000-8000-000000000022";
+    mock.types = [{ id, name: "Repuesto", sheet_template: "generic", product_type_attributes: [{
+      key: "calidad", label: "Calidad", kind: "select", options: ["Original", "Alternativo"],
+      required: true, position: 1, is_active: true,
+    }] }];
+    renderSheet();
+    await screen.findByRole("option", { name: "Repuesto" });
+    fill();
+    fireEvent.change(screen.getByLabelText("Tipo (obligatorio)"), { target: { value: `generic:${id}` } });
+    fireEvent.change(screen.getByLabelText("Calidad (obligatorio)"), { target: { value: "Original" } });
+    save();
+    await waitFor(() => expect(mock.rpc).toHaveBeenCalledWith("save_catalog_product_sheet", expect.objectContaining({
+      payload: expect.objectContaining({ product_type_id: id, sheet_template: "generic", type_attributes: { calidad: "Original" } }),
+    })));
+  });
+  it("guarda un código de barras manual para un producto sin variantes", async () => {
+    renderSheet();
+    await screen.findByRole("option", { name: "Negro" });
+    fill();
+    fireEvent.change(screen.getByLabelText("Código de barras del producto"), { target: { value: "7790000000001" } });
+    save();
+    await waitFor(() => expect(mock.rpc).toHaveBeenCalledWith("save_catalog_product_sheet", expect.objectContaining({
+      payload: expect.objectContaining({ barcode: "7790000000001" }),
+    })));
+  });
+  it("busca unicidad y reintenta si el EAN generado ya existe", async () => {
+    renderSheet();
+    await screen.findByRole("option", { name: "Negro" });
+    addColor();
+    fireEvent.click(screen.getByRole("button", { name: "Generar EAN-13 interno" }));
+    await waitFor(() => expect(mock.barcodeLookups).toBe(2));
+    expect((screen.getByLabelText("Código de barras") as HTMLInputElement).value).toMatch(/^2[0-9]\d{11}$/);
+  });
+  it("muestra rentabilidad y persiste costos prorrateados y proveedor", async () => {
+    renderSheet();
+    await screen.findByRole("option", { name: "Negro" });
+    fill();
+    fireEvent.change(screen.getByLabelText("Precio final ARS con IVA incluido (obligatorio)"), { target: { value: "120" } });
+    fireEvent.change(screen.getByLabelText("Envío total ARS"), { target: { value: "40" } });
+    fireEvent.change(screen.getByLabelText("Unidades para prorratear"), { target: { value: "4" } });
+    fireEvent.click(screen.getByRole("button", { name: "Agregar envío por unidad" }));
+    expect(screen.getByText(/Costo efectivo: \$60.00/)).toHaveTextContent("Markup: 100.00%");
+    expect(screen.getByText(/Costo efectivo: \$60.00/)).toHaveTextContent("Margen: 50.00%");
+    fireEvent.change(screen.getByLabelText("Proveedor"), { target: { value: supplier.id } });
+    fireEvent.change(screen.getByLabelText("Código de proveedor"), { target: { value: "PROV-1" } });
+    fireEvent.change(screen.getByLabelText("Código secundario"), { target: { value: "ALT-1" } });
+    save();
+    await waitFor(() =>
+      expect(mock.rpc).toHaveBeenCalledWith(
+        "save_catalog_product_sheet",
+        expect.objectContaining({
+          payload: expect.objectContaining({
+            direct_cost: 50,
+            supplier_code: "PROV-1",
+            secondary_code: "ALT-1",
+            preferred_supplier_id: supplier.id,
+            cost_components: [{ concept: "Envío", amount: 10 }],
+          }),
+        }),
+      ),
+    );
+    expect(mock.rpc.mock.calls[0][1].payload).not.toHaveProperty("base_cost");
+  });
+  it("reconstruye el costo directo desde la RPC sin recortar al reabrir", async () => {
+    mock.costData = { direct_cost: 100, effective_cost: 220 };
+    mock.costComponents = [{ concept: "Envío", amount: 120 }];
+    renderSheet(product);
+    await screen.findByRole("option", { name: "Negro" });
+    expect(screen.getByLabelText("Costo ARS (solo si lo actualizás)")).toHaveValue("100");
+    expect(screen.getByText(/Costo efectivo: \$220\.00/)).toBeInTheDocument();
+  });
+  it("confirma cambios por variante y advierte por ventas previas sin stock", async () => {
+    mock.hasSales = true;
+    renderSheet({
+      ...product,
+      stock_balances: [],
+      product_variants: [
+        {
+          id: "var-1",
+          code: "COL-1",
+          name: "Negro",
+          color_id: color.id,
+          price_delta: 0,
+          final_price_ars: null,
+          is_active: true,
+        },
+      ],
+    });
+    await screen.findByRole("option", { name: "Rojo" });
+    fireEvent.change(screen.getByLabelText("Precio Negro"), { target: { value: "own" } });
+    fireEvent.change(screen.getByLabelText("Precio propio Negro"), { target: { value: "180" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Activo" }));
+    save();
+    const msg = await screen.findByText(/Precio Negro: Heredado → \$180/);
+    expect(msg).toHaveTextContent("Estado Negro: Activa → Inactiva");
+    expect(msg).toHaveTextContent("Este producto tiene ventas registradas.");
+    expect(msg).not.toHaveTextContent("Este producto tiene stock.");
+    expect(mock.rpc).not.toHaveBeenCalledWith("save_catalog_product_sheet", expect.anything());
+    fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
+    await waitFor(() =>
+      expect(mock.rpc).toHaveBeenCalledWith("save_catalog_product_sheet", expect.anything()),
+    );
+  });
+  it("confirma precio y costo con stock antes de guardar", async () => {
+    renderSheet({ ...product, stock_balances: [{ quantity_on_hand: 2, quantity_reserved: 0, variant_id: null }] });
+    await screen.findByRole("option", { name: "Negro" });
+    fireEvent.change(screen.getByLabelText("Precio final ARS con IVA incluido (obligatorio)"), { target: { value: "150" } });
+    fireEvent.change(screen.getByLabelText("Costo ARS (solo si lo actualizás)"), { target: { value: "70" } });
+    save();
+    expect(await screen.findByText(/Precio: 100 → 150/)).toHaveTextContent("Costo efectivo: 50 → 70");
+    expect(screen.getByText(/Este producto tiene stock/)).toBeInTheDocument();
+    expect(mock.rpc).not.toHaveBeenCalledWith("save_catalog_product_sheet", expect.anything());
+    fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
+    await waitFor(() => expect(mock.rpc).toHaveBeenCalledWith("save_catalog_product_sheet", expect.anything()));
+  });
   it("muestra el error de categoría junto al campo y con estilo de error", async () => {
     renderSheet();
     await screen.findByRole("option", { name: "Negro" });
@@ -61,8 +290,19 @@ describe("ficha guiada", () => {
     expect(screen.getByLabelText("Sirve para")).toHaveClass("erp-form-select");
   });
   it("crea el producto con el RPC de ficha sin publicar", async () => {
-    renderSheet(); await screen.findByRole("option", { name: "Negro" }); fill(); fireEvent.click(screen.getByRole("button", { name: "Guardar ficha" }));
-    await waitFor(() => expect(mock.rpc).toHaveBeenCalledWith("save_catalog_product_sheet", expect.objectContaining({ payload: expect.objectContaining({ internal_name: "Cable USB", base_cost: 50 }) })));
+    renderSheet();
+    await screen.findByRole("option", { name: "Negro" });
+    fill();
+    fireEvent.click(screen.getByRole("button", { name: "Guardar ficha" }));
+    await waitFor(() =>
+      expect(mock.rpc).toHaveBeenCalledWith(
+        "save_catalog_product_sheet",
+        expect.objectContaining({
+          payload: expect.objectContaining({ internal_name: "Cable USB", direct_cost: 50 }),
+        }),
+      ),
+    );
+    expect(mock.rpc.mock.calls[0][1].payload).not.toHaveProperty("base_cost");
     expect(mock.rpc).not.toHaveBeenCalledWith("publish_catalog_product", expect.anything());
   });
   it("separa la descripción interna de la web", async () => {
@@ -81,6 +321,32 @@ describe("ficha guiada", () => {
     fireEvent.change(screen.getByLabelText("Costo unitario inicial Negro"), { target: { value: "12" } });
     fireEvent.click(screen.getByRole("button", { name: "Guardar ficha" }));
     await waitFor(() => expect(mock.rpc).toHaveBeenCalledWith("save_catalog_product_sheet", expect.objectContaining({ payload: expect.objectContaining({ initial_stock: [expect.objectContaining({ quantity: 3, location_id: location.id, unit_cost: 12, variant_code: expect.any(String) })] }) })));
+  });
+  it("propaga el costo común sin reemplazar una variante editada manualmente", async () => {
+    renderSheet();
+    await screen.findByRole("option", { name: "Negro" });
+    fill();
+    addColor();
+    fireEvent.change(screen.getByLabelText("Color del catálogo"), { target: { value: red.id } });
+    fireEvent.click(screen.getByRole("button", { name: "Agregar color" }));
+    fireEvent.change(screen.getByLabelText("Costo unitario para todas las variantes"), { target: { value: "12" } });
+    expect(screen.getByLabelText("Costo unitario inicial Negro")).toHaveValue("12");
+    expect(screen.getByLabelText("Costo unitario inicial Rojo")).toHaveValue("12");
+    fireEvent.change(screen.getByLabelText("Cantidad inicial Negro"), { target: { value: "2" } });
+    fireEvent.change(screen.getByLabelText("Cantidad inicial Rojo"), { target: { value: "3" } });
+    expect(screen.getByLabelText("Costo unitario inicial Negro")).toHaveValue("12");
+    expect(screen.getByLabelText("Costo unitario inicial Rojo")).toHaveValue("12");
+    fireEvent.change(screen.getByLabelText("Costo unitario inicial Rojo"), { target: { value: "15" } });
+    fireEvent.change(screen.getByLabelText("Costo unitario para todas las variantes"), { target: { value: "14" } });
+    expect(screen.getByLabelText("Costo unitario inicial Negro")).toHaveValue("14");
+    expect(screen.getByLabelText("Costo unitario inicial Rojo")).toHaveValue("15");
+    save();
+    await waitFor(() => expect(mock.rpc).toHaveBeenCalledWith("save_catalog_product_sheet", expect.objectContaining({
+      payload: expect.objectContaining({ initial_stock: [
+        expect.objectContaining({ quantity: 2, unit_cost: 14 }),
+        expect.objectContaining({ quantity: 3, unit_cost: 15 }),
+      ] }),
+    })));
   });
   it("pide costo inicial explícito y confirma el costo cero antes de guardar", async () => {
     renderSheet();
@@ -181,6 +447,34 @@ describe("ficha guiada", () => {
     fireEvent.click(screen.getByRole("button", { name: "Crear color" }));
     await waitFor(() => expect(mock.rpc).toHaveBeenCalledWith("save_catalog_color", { p_name: "Azul" }));
     expect(await screen.findByRole("option", { name: "Azul" })).toBeInTheDocument();
+  });
+
+  it("omite direct_cost si se vacía el campo de costo al editar otros costos", async () => {
+    mock.costData = { direct_cost: 100, effective_cost: 100 };
+    renderSheet(product);
+    await screen.findByRole("option", { name: "Negro" });
+    fireEvent.change(screen.getByLabelText("Costo ARS (solo si lo actualizás)"), {
+      target: { value: "" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Agregar costo" }));
+    fireEvent.change(screen.getByLabelText("Concepto 1"), { target: { value: "Envío" } });
+    fireEvent.change(screen.getByLabelText("Monto 1"), { target: { value: "20" } });
+    expect(screen.getByText(/Costo efectivo: \$120\.00/)).toBeInTheDocument();
+    save();
+    expect(await screen.findByText(/Costo efectivo: 100 → 120/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
+    await waitFor(() =>
+      expect(mock.rpc).toHaveBeenCalledWith(
+        "save_catalog_product_sheet",
+        expect.objectContaining({
+          payload: expect.objectContaining({
+            id: product.id,
+            cost_components: [{ concept: "Envío", amount: 20 }],
+          }),
+        }),
+      ),
+    );
+    expect(mock.rpc.mock.calls[0][1].payload).not.toHaveProperty("direct_cost");
   });
 
 });

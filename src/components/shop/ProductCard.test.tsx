@@ -8,7 +8,7 @@ const mockAddToCart = vi.fn();
 vi.mock('@/contexts/CartContext', () => ({ useCart: () => ({ addToCart: mockAddToCart }) }));
 
 describe('precio en la tarjeta', () => {
-  const base = { id: 'one', name: 'Cable', price: 1000, stock: 2, category: 'Cables' };
+  const base = { id: 'one', name: 'Cable', price: 1000, displayStock: 2, isAvailable: true, isPurchasable: true, category: 'Cables' };
 
   beforeEach(() => {
     mockAddToCart.mockClear();
@@ -25,6 +25,23 @@ describe('precio en la tarjeta', () => {
   it('usa precio padre cuando no hay precios proyectados', () => {
     render(<ProductCard {...base} />);
     expect(screen.getByText('$ 1.000')).toBeInTheDocument();
+  });
+
+  it('muestra solo consulta por WhatsApp en un artículo no comprable', () => {
+    render(<ProductCard {...base} isPurchasable={false} />);
+    expect(screen.getByRole('link', { name: 'Consultar por WhatsApp' })).toHaveAttribute('href', expect.stringContaining('wa.me'));
+    expect(screen.queryByTitle('Añadir a carrito')).not.toBeInTheDocument();
+    expect(mockAddToCart).not.toHaveBeenCalled();
+  });
+
+  it('prioriza el precio web en pesos aunque exista un precio USD antiguo', () => {
+    const index = indexPromotionPrices([{
+      product_id: 'one', variant_id: null, list_price: 1200.5, effective_price: 1200.5,
+      promotion_id: null, promotion_ends_at: null,
+    }]);
+    render(<ProductCard {...base} price_usd={5} promotionIndex={index} />);
+    expect(screen.getByText('$ 1.200,5')).toBeInTheDocument();
+    expect(screen.queryByText(/USD 5/)).not.toBeInTheDocument();
   });
 
   it('no muestra precio anterior ni PROMO ni CYBERMONDAY cuando original_price <= price', () => {
@@ -61,7 +78,7 @@ describe('precio en la tarjeta', () => {
   });
 
   it('no renderiza badge parpadeante ¡Últimos! aunque el stock sea bajo', () => {
-    render(<ProductCard {...base} stock={2} />);
+    render(<ProductCard {...base} displayStock={2} stockDisplayMode="exact" />);
     expect(screen.queryByText('¡Últimos!')).not.toBeInTheDocument();
     expect(screen.getByText('2 disp.')).toBeInTheDocument();
   });
@@ -216,6 +233,33 @@ describe('precio en la tarjeta', () => {
   it('no muestra cuotas con la configuración predeterminada', () => {
     render(<ProductCard {...base} />);
     expect(screen.queryByText(/cuotas/i)).not.toBeInTheDocument();
+  });
+
+  it('muestra stock real, solo disponible/sin stock o lo oculta según stockDisplayMode', () => {
+    const { rerender } = render(<ProductCard {...base} displayStock={6} stockDisplayMode="exact" />);
+    expect(screen.getByText('6 disp.')).toBeInTheDocument();
+
+    rerender(<ProductCard {...base} displayStock={6} stockDisplayMode="availability" />);
+    expect(screen.getByText('Disponible')).toBeInTheDocument();
+    expect(screen.queryByText('6 disp.')).not.toBeInTheDocument();
+
+    rerender(<ProductCard {...base} displayStock={0} isAvailable={false} stockDisplayMode="availability" />);
+    expect(screen.getByText('Sin stock')).toBeInTheDocument();
+    expect(screen.getByText('Agotado')).toBeInTheDocument();
+
+    rerender(<ProductCard {...base} displayStock={6} stockDisplayMode="hidden" />);
+    expect(screen.queryByText('6 disp.')).not.toBeInTheDocument();
+    expect(screen.queryByText('Disponible')).not.toBeInTheDocument();
+
+    rerender(<ProductCard {...base} displayStock={0} isAvailable={false} stockDisplayMode="hidden" />);
+    expect(screen.queryByText('Sin stock')).not.toBeInTheDocument();
+    expect(screen.queryByText('Agotado')).not.toBeInTheDocument();
+    expect(screen.getByTitle('Añadir a carrito')).toBeDisabled();
+  });
+
+  it('muestra badge Destacado cuando isFeatured es true', () => {
+    render(<ProductCard {...base} isFeatured />);
+    expect(screen.getByText('Destacado')).toBeInTheDocument();
   });
 
 });

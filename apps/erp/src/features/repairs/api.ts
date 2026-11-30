@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { supabase } from "../../lib/supabase";
 import type { ErpDatabase } from "../../lib/supabase";
 import { isManualRepairTransition } from "./transitions";
@@ -56,6 +57,10 @@ export interface RepairOrderOverview {
   } | null;
   active_parts_count: number;
   qc_passed: boolean;
+  assigned_profile_id?: string | null;
+  assigned_name?: string | null;
+  due_at?: string | null;
+  has_credentials?: boolean;
 }
 
 export const getRepairStatusLabel = (repair: {
@@ -145,7 +150,13 @@ const parseIntakeRepairResult = (value: Json): {
     throw new Error("La recepción de la reparación devolvió una respuesta inválida.");
   }
 
-  const { repair_order_id: repairOrderId, order_code: orderCode, tracking_token: trackingToken, equipment_id: equipmentId, public_tracking_code: publicCode } = value;
+  const {
+    repair_order_id: repairOrderId,
+    order_code: orderCode,
+    tracking_token: trackingToken,
+    equipment_id: equipmentId,
+    public_tracking_code: publicCode,
+  } = value;
   if (
     typeof repairOrderId !== "string" ||
     typeof orderCode !== "string" ||
@@ -242,7 +253,10 @@ const parseLatestQuote = (value: Json | null): RepairOrderOverview["latest_quote
     throw new Error("La vista de reparaciones devolvió latest_quote con un formato inválido.");
   }
 
-  const { id, version, total_amount: totalAmount, currency_code: currencyCode, issued_at: issuedAt, expires_at: expiresAt, decision } = value;
+  const {
+    id, version, total_amount: totalAmount, currency_code: currencyCode,
+    issued_at: issuedAt, expires_at: expiresAt, decision,
+  } = value;
   const nullableDateIsValid = (date: Json | undefined): date is string | null => date === null || typeof date === "string";
   const decisionIsValid = decision === null || decision === "approved" || decision === "rejected";
 
@@ -309,6 +323,10 @@ const mapRepairOrderOverview = (row: RepairOrderOverviewRow): RepairOrderOvervie
   latest_quote: parseLatestQuote(row.latest_quote),
   active_parts_count: row.active_parts_count ?? 0,
   qc_passed: row.qc_passed ?? false,
+  assigned_profile_id: row.assigned_profile_id,
+  assigned_name: row.assigned_name,
+  due_at: row.due_at,
+  has_credentials: row.has_credentials ?? false,
 });
 
 export interface RepairLaborRecord {
@@ -350,14 +368,35 @@ export interface RepairExchangeSnapshot {
 }
 
 // 1. Overview and orders listing
-export const listRepairOrders = async (): Promise<RepairOrderOverview[]> => {
-  const { data, error } = await client()
-    .from("repair_orders_overview")
-    .select("*")
-    .order("opened_at", { ascending: false });
+type RepairOpeningDates = { from?: string; to?: string };
 
-  if (error) throw error;
-  return (data ?? []).map(mapRepairOrderOverview);
+function localOpeningBoundary(value: string, daysToAdd = 0): string {
+  const [year, month, day] = value.split("-").map(Number);
+  return new Date(year, month - 1, day + daysToAdd).toISOString();
+}
+
+export const listRepairOrders = async (
+  { from, to }: RepairOpeningDates = {},
+): Promise<RepairOrderOverview[]> => {
+  let query = client().from("repair_orders_overview").select("*");
+  if (!from && !to) {
+    const { data, error } = await query.order("opened_at", { ascending: false });
+    if (error) throw error;
+    return (data ?? []).map(mapRepairOrderOverview);
+  }
+
+  if (from) query = query.gte("opened_at", localOpeningBoundary(from));
+  if (to) query = query.lt("opened_at", localOpeningBoundary(to, 1));
+  query = query.order("opened_at", { ascending: false }).order("id", { ascending: false });
+
+  const pageSize = 200;
+  const repairs: RepairOrderOverview[] = [];
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await query.range(offset, offset + pageSize - 1);
+    if (error) throw error;
+    repairs.push(...(data ?? []).map(mapRepairOrderOverview));
+    if (!data || data.length < pageSize) return repairs;
+  }
 };
 
 // 2. State events for a ticket
@@ -516,7 +555,7 @@ export const getActiveTestTemplate = async (kind: "intake" | "final" = "final"):
 export const recordRepairTestRun = async (
   repairOrderId: string,
   templateVersionId: string,
-  results: Array<{ item_key: string; result: "pass" | "fail"; notes?: string }>,
+  results: Array<{ item_key: string; result: "pass" | "fail" | "not_applicable"; notes?: string }>,
   notes?: string
 ): Promise<string> => {
   const opKey = `qc-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -658,14 +697,16 @@ export const recordRepairLabor = async (
     operation_key: operationKey,
   });
   if (error) throw error;
-  if (typeof data !== "string") throw new Error("Respuesta inválida al registrar mano de obra.");
+  if (typeof data !== "string") throw new Error("Respuesta inválida al registrar el trabajo.");
   return data;
 };
 
 export const listRepairPayments = async (repairOrderId: string): Promise<RepairPaymentRecord[]> => {
   const { data, error } = await client()
     .from("payments")
-    .select("id,repair_order_id,payment_method_id,cash_session_id,currency_code,amount,amount_base,reversal_of_payment_id,reason,occurred_at")
+    .select(
+      "id,repair_order_id,payment_method_id,cash_session_id,currency_code,amount,amount_base,reversal_of_payment_id,reason,occurred_at",
+    )
     .eq("repair_order_id", repairOrderId)
     .order("occurred_at", { ascending: true });
   if (error) throw error;
@@ -810,7 +851,9 @@ export const listWarranties = async (): Promise<WarrantyRecord[]> => {
     order_code: w.repair_orders?.order_code ?? "—",
     customer_name: w.repair_orders?.customers?.display_name ?? "Cliente Taller",
     customer_phone: w.repair_orders?.customers?.phone ?? null,
-    equipment_model: `${w.repair_orders?.customer_equipment?.brand_snapshot ?? ""} ${w.repair_orders?.customer_equipment?.model_snapshot ?? ""}`.trim() || "Dispositivo",
+    equipment_model:
+      `${w.repair_orders?.customer_equipment?.brand_snapshot ?? ""} ${w.repair_orders?.customer_equipment?.model_snapshot ?? ""}`.trim() ||
+      "Dispositivo",
     starts_at: w.starts_at,
     ends_at: w.ends_at,
     terms_snapshot: w.terms_snapshot,
@@ -880,4 +923,288 @@ export const searchRepairsByDocument = async (document: string): Promise<string[
   const { data, error } = await client().rpc("search_repairs_by_document", { p_document: document });
   if (error) throw error;
   return (data ?? []).map((item) => item.repair_order_id);
+};
+
+
+const repairOperationKey = (prefix: string): string => `${prefix}-${crypto.randomUUID()}`;
+
+export const assignRepairOrder = async (
+  orderId: string,
+  profileId: string | null,
+  reason: string,
+): Promise<string> => {
+  const { data, error } = await client().rpc("assign_repair_order", {
+    target_repair_order_id: orderId,
+    target_profile_id: profileId,
+    operation_key: repairOperationKey("assign"),
+    operation_reason: reason,
+  });
+  if (error) throw error;
+  return data;
+};
+
+export const setRepairDueDate = async (
+  orderId: string,
+  dueAt: string | null,
+  reason: string,
+): Promise<string> => {
+  const { data, error } = await client().rpc("set_repair_due_date", {
+    target_repair_order_id: orderId,
+    due_at: dueAt,
+    operation_key: repairOperationKey("due"),
+    operation_reason: reason,
+  });
+  if (error) throw error;
+  return data;
+};
+
+const credentialSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("pin"), value: z.string().regex(/^\d{4,16}$/) }).strict(),
+  z.object({ kind: z.literal("password"), value: z.string().min(1).max(128) }).strict(),
+  z
+    .object({
+      kind: z.literal("pattern"),
+      sequence: z
+        .array(z.number().int().min(1).max(9))
+        .min(4)
+        .max(9)
+        .refine(
+          (points) => new Set(points).size === points.length,
+          "El patrón no puede repetir puntos.",
+        ),
+    })
+    .strict(),
+]);
+export type RepairCredential = z.infer<typeof credentialSchema> | { kind: "none" };
+export const parseRepairCredentials = (
+  value: unknown,
+): Exclude<RepairCredential, { kind: "none" }> => credentialSchema.parse(value);
+
+export const saveRepairCredentials = async (
+  orderId: string,
+  credential: RepairCredential,
+): Promise<string | null> => {
+  if (credential.kind === "none") return null;
+  const parsed = credentialSchema.parse(credential);
+  const { data, error } = await client().rpc("rotate_repair_credentials", {
+    target_repair_order_id: orderId,
+    credentials: parsed,
+    operation_reason: "Registro de credenciales de ingreso",
+  });
+  if (error) throw error;
+  return data;
+};
+export const getRepairCredentials = async (
+  orderId: string,
+): Promise<Exclude<RepairCredential, { kind: "none" }>> => {
+  const { data, error } = await client().rpc("get_repair_credentials", {
+    target_repair_order_id: orderId,
+  });
+  if (error) throw error;
+  return parseRepairCredentials(data);
+};
+
+export const getIntakeTemplateForEquipment = async (
+  equipmentType: string,
+): Promise<TestTemplateVersion | null> => {
+  const code = `intake_${equipmentType.toLowerCase()}`;
+  const { data, error } = await client()
+    .from("repair_test_template_versions")
+    .select(
+      `id,template_id,version,definition,repair_test_templates!inner(id,code,name,kind,is_active)`,
+    )
+    .eq("repair_test_templates.is_active", true)
+    .order("version", { ascending: false });
+  if (error) throw error;
+  const versions = (data ?? []).filter((v) => v.repair_test_templates?.kind === "intake");
+  const match =
+    (code === "intake_otro"
+      ? versions.find((v) => v.repair_test_templates?.code === "standard_intake")
+      : undefined) ??
+    versions.find((v) => v.repair_test_templates?.code === code) ??
+    versions.find((v) => v.repair_test_templates?.code === "standard_intake");
+  if (!match) return null;
+  return {
+    id: match.id,
+    template_id: match.template_id,
+    template_name: match.repair_test_templates.name,
+    template_code: match.repair_test_templates.code,
+    kind: "intake",
+    version: match.version,
+    definition: parseTestTemplateDefinition(match.definition),
+  };
+};
+
+export const getRepairTestTemplateVersion = async (versionId: string): Promise<TestTemplateVersion | null> => {
+  const { data, error } = await client()
+    .from("repair_test_template_versions")
+    .select("id,template_id,version,definition,repair_test_templates!inner(id,code,name,kind,is_active)")
+    .eq("id", versionId)
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) return null;
+  return {
+    id: data.id,
+    template_id: data.template_id,
+    template_name: data.repair_test_templates.name,
+    template_code: data.repair_test_templates.code,
+    kind: data.repair_test_templates.kind,
+    version: data.version,
+    definition: parseTestTemplateDefinition(data.definition),
+  };
+};
+
+export const recordRepairIntakeChecklist = (
+  orderId: string,
+  versionId: string,
+  results: Array<{ item_key: string; result: "pass" | "fail" | "not_applicable"; notes?: string }>,
+  notes?: string,
+): Promise<string> => recordRepairTestRun(orderId, versionId, results, notes);
+
+export interface RepairPhotoError {
+  file: string;
+  message: string;
+}
+export const uploadRepairPhotos = async (
+  orderId: string,
+  files: File[],
+): Promise<{ uploaded: number; errors: RepairPhotoError[] }> => {
+  if (files.length === 0) return { uploaded: 0, errors: [] };
+  const mimeTypes = ["image/jpeg", "image/png", "image/webp"];
+  const { data: tokens, error: tokenError } = await client().rpc(
+    "create_repair_media_upload_token",
+    {
+      target_repair_order_id: orderId,
+      expires_at: new Date(Date.now() + 3600000).toISOString(),
+      max_file_count: 5,
+      max_total_bytes: 52428800,
+      allowed_mime_types: mimeTypes,
+      operation_key: repairOperationKey("media"),
+    },
+  );
+  if (tokenError) throw tokenError;
+  const token = tokens?.[0];
+  if (!token) throw new Error("No se recibió el token de carga.");
+  let uploaded = 0;
+  const errors: RepairPhotoError[] = [];
+  for (const [index, file] of files.entries()) {
+    try {
+      if (index >= 5) throw new Error("Se permiten hasta cinco fotos por carga.");
+      if (!mimeTypes.includes(file.type) || file.size <= 0 || file.size > 10485760)
+        throw new Error("La foto debe ser JPEG, PNG o WebP y pesar hasta 10 MB.");
+      const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+      const sha256 = Array.from(new Uint8Array(digest), (byte) =>
+        byte.toString(16).padStart(2, "0"),
+      ).join("");
+      const { data: mediaId, error: registerError } = await client()
+        .schema("public")
+        .rpc("register_repair_private_media", {
+          upload_token: token.upload_token,
+          file_slot: index + 1,
+          client_filename: file.name,
+          mime_type: file.type,
+          byte_size: file.size,
+          sha256_digest: sha256,
+        });
+      if (registerError) throw registerError;
+      const { data: media, error: listError } = await client().rpc("list_repair_media", {
+        target_repair_order_id: orderId,
+      });
+      if (listError) throw listError;
+      const row = media?.find((item) => item.id === mediaId);
+      if (!row) throw new Error("No se encontró la foto registrada.");
+      const { error: uploadError } = await client()
+        .storage.from("repair-media")
+        .upload(row.object_path, file, { upsert: false, contentType: file.type });
+      if (uploadError) throw uploadError;
+      uploaded++;
+    } catch (error) {
+      errors.push({
+        file: file.name,
+        message:
+          error instanceof Error
+            ? error.message
+            : typeof error === "object" &&
+                error !== null &&
+                "message" in error &&
+                typeof error.message === "string"
+              ? error.message
+              : String(error),
+      });
+    }
+  }
+  return { uploaded, errors };
+};
+
+export interface RepairPhoto {
+  id: string;
+  object_path: string;
+  mime_type: string;
+  byte_size: number;
+  client_filename: string;
+  recorded_at: string;
+  signedUrl: string;
+}
+
+/**
+ * Lists the order photos with short-lived signed URLs. Media rows are registered before the
+ * upload, so a failed upload leaves a row without a stored object: those are skipped instead
+ * of failing the whole gallery.
+ */
+export const listRepairPhotos = async (orderId: string): Promise<RepairPhoto[]> => {
+  const { data, error } = await client().rpc("list_repair_media", {
+    target_repair_order_id: orderId,
+  });
+  if (error) throw error;
+  const photos = await Promise.all(
+    (data ?? []).map(async (item): Promise<RepairPhoto | null> => {
+      const { data: signed, error: signedError } = await client()
+        .storage.from("repair-media")
+        .createSignedUrl(item.object_path, 600);
+      if (signedError || !signed) return null;
+      return { ...item, signedUrl: signed.signedUrl };
+    }),
+  );
+  return photos.filter((photo): photo is RepairPhoto => photo !== null);
+};
+export const recordRepairLabelPrint = async (
+  orderId: string,
+  templateCode: string,
+  copies: number,
+  printer: string,
+): Promise<string> => {
+  const { data, error } = await client().rpc("record_repair_label_event", {
+    target_repair_order_id: orderId,
+    template_code: templateCode,
+    copies,
+    printer_snapshot: printer,
+    operation_key: repairOperationKey("label"),
+  });
+  if (error) throw error;
+  return data;
+};
+export const listAssignableTechnicians = async (): Promise<
+  Array<{ id: string; display_name: string }>
+> => {
+  const { data, error } = await client().rpc("list_repair_assignable_profiles");
+  if (error) throw error;
+  return data ?? [];
+};
+export const listRepairAssignmentEvents = async (orderId: string) => {
+  const { data, error } = await client()
+    .from("repair_assignment_events")
+    .select("*")
+    .eq("repair_order_id", orderId)
+    .order("event_sequence", { ascending: true });
+  if (error) throw error;
+  return data ?? [];
+};
+export const listRepairDueDateEvents = async (orderId: string) => {
+  const { data, error } = await client()
+    .from("repair_due_date_events")
+    .select("*")
+    .eq("repair_order_id", orderId)
+    .order("event_sequence", { ascending: true });
+  if (error) throw error;
+  return data ?? [];
 };

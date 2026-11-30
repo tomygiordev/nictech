@@ -1,10 +1,12 @@
 import React from 'react';
-import { ShoppingCart, Package } from 'lucide-react';
+import { ShoppingCart, Package, MessageCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useCart } from '@/contexts/CartContext';
 import { toast } from 'sonner';
-import { calculateDiscountPercentage, calculateOriginalUsdPrice, hasValidDiscount } from '@/lib/pricing';
+import { productWhatsAppUrl } from '@/lib/product-url';
+import { calculateDiscountPercentage, hasValidDiscount } from '@/lib/pricing';
 import { resolveDisplayPrice, type StorefrontPromotionPrice } from '@/lib/promo-pricing';
+import { formatCardStockLabel, type StockDisplayMode } from '@/lib/web-stock-display';
 import { formatInstallmentsLabel, formatPromoEndLabel } from '@/lib/promo-display';
 import { STOREFRONT_INSTALLMENTS } from '@/config/storefront-offers';
 
@@ -16,7 +18,11 @@ interface ProductCardProps {
   original_price?: number | null;
   sale_expires_at?: string | null;
   promotionIndex?: ReadonlyMap<string, StorefrontPromotionPrice> | null;
-  stock: number;
+  displayStock: number | null;
+  isAvailable: boolean;
+  isPurchasable: boolean;
+  stockDisplayMode?: StockDisplayMode;
+  isFeatured?: boolean;
   image_url?: string;
   description?: string;
   category: string;
@@ -41,11 +47,14 @@ export const ProductCard = React.memo(({
   id,
   name,
   price,
-  price_usd,
   original_price,
   sale_expires_at,
   promotionIndex,
-  stock,
+  displayStock,
+  isAvailable,
+  isPurchasable,
+  stockDisplayMode = 'availability',
+  isFeatured = false,
   image_url,
   description,
   category,
@@ -56,6 +65,8 @@ export const ProductCard = React.memo(({
   onSelectVariant,
 }: ProductCardProps) => {
   const { addToCart } = useCart();
+  const stock = displayStock ?? Number(isAvailable);
+  const mode = stockDisplayMode === 'exact' && displayStock === null ? 'availability' : stockDisplayMode;
   const resolvedPrice = resolveDisplayPrice(
     {
       productId: id,
@@ -77,13 +88,6 @@ export const ProductCard = React.memo(({
   const discountPercentage = showDiscount
     ? calculateDiscountPercentage({ price: displayPrice, originalPrice: resolvedPrice.originalPrice })
     : null;
-  const originalUsdPrice = showDiscount
-    ? calculateOriginalUsdPrice({
-        price: resolvedPrice.price,
-        priceUsd: price_usd,
-        originalPrice: resolvedPrice.originalPrice,
-      })
-    : null;
   const visibleTags = (tags ?? []).filter(
     (tag) => showDiscount || tag.trim().toUpperCase() !== 'CYBERMONDAY'
   );
@@ -95,6 +99,7 @@ export const ProductCard = React.memo(({
 
   const handleAddToCart = (e: React.MouseEvent) => {
     e.stopPropagation();
+    if (!isPurchasable || !isAvailable) return;
     if (hasVariants) {
       onSelectVariant?.();
       return;
@@ -103,7 +108,8 @@ export const ProductCard = React.memo(({
       id,
       name,
       price: resolvedPrice.price,
-      maxStock: stock,
+      maxStock: mode === 'exact' ? displayStock : null,
+      stockDisplayMode: mode,
       image_url: image_url || null,
     });
     toast.success(`${name} se agregó a tu carrito`, { duration: 3500 });
@@ -131,6 +137,11 @@ export const ProductCard = React.memo(({
           <span className="px-2.5 py-0.5 sm:px-3 sm:py-1 rounded-full bg-background/90 backdrop-blur-sm text-[10px] sm:text-xs font-medium text-foreground shadow-sm">
             {category}
           </span>
+          {isFeatured && (
+            <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-amber-500 text-slate-950 text-[9px] sm:text-[10px] font-bold w-fit shadow-sm">
+              Destacado
+            </span>
+          )}
           {showDiscount && (
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-700 text-white text-[9px] sm:text-[10px] font-bold w-fit shadow-sm">
               <span>PROMO</span>
@@ -140,7 +151,7 @@ export const ProductCard = React.memo(({
         </div>
 
         {/* Out of stock overlay */}
-        {stock === 0 && (
+        {isPurchasable && !isAvailable && mode !== 'hidden' && (
           <div className="absolute inset-0 bg-foreground/45 flex items-center justify-center z-10">
             <span className="px-2.5 py-1 sm:px-4 sm:py-2 rounded-full bg-background text-foreground text-xs sm:font-medium shadow-sm">
               Agotado
@@ -185,23 +196,10 @@ export const ProductCard = React.memo(({
           </div>
         )}
 
-        <div className="mt-auto flex items-center justify-between pt-2.5 sm:pt-4 border-t border-border/50">
+        <div className={`mt-auto flex pt-2.5 sm:pt-4 border-t border-border/50 ${
+          isPurchasable ? 'items-center justify-between' : 'flex-col items-start gap-2'
+        }`}>
           <div className="min-w-0 flex-1">
-            {price_usd != null && variantPrices.length === 0 ? (
-              <>
-                {showDiscount && originalUsdPrice != null && (
-                  <span className="text-[11px] sm:text-sm text-muted-foreground line-through block whitespace-nowrap">
-                    USD {originalUsdPrice.toLocaleString('en-US', { maximumFractionDigits: 0 })}
-                  </span>
-                )}
-                <span className="text-sm sm:text-lg xl:text-xl font-bold text-green-700 block whitespace-nowrap tracking-tight">
-                  USD {price_usd.toLocaleString('en-US', { maximumFractionDigits: 0 })}
-                </span>
-                <p className="text-[10px] sm:text-xs text-muted-foreground mt-0.5 hidden sm:block">
-                  Precio en dólares
-                </p>
-              </>
-            ) : (
               <>
                 {showDiscount && resolvedPrice.originalPrice != null && (
                   <span className="text-[11px] sm:text-sm text-muted-foreground line-through block whitespace-nowrap">
@@ -215,24 +213,43 @@ export const ProductCard = React.memo(({
                   10% OFF por transferencia
                 </p>
               </>
-            )}
             {promoEndLabel && <p className="text-[10px] sm:text-xs text-muted-foreground">{promoEndLabel}</p>}
             {installmentsLabel && <p className="text-[10px] sm:text-xs text-muted-foreground">{installmentsLabel}</p>}
-            <p className="text-[10px] sm:text-xs text-muted-foreground mt-0.5">
-              {stock > 0 ? `${stock} disp.` : 'Sin stock'}
-            </p>
+            {(() => {
+              const stockLabel = isPurchasable ? formatCardStockLabel(stock, mode) : null;
+              return stockLabel ? (
+                <p className="text-[10px] sm:text-xs text-muted-foreground mt-0.5">
+                  {stockLabel}
+                </p>
+              ) : null;
+            })()}
           </div>
 
-          <Button
-            variant="default"
-            size="icon"
-            className="rounded-full h-9 w-9 sm:h-11 sm:w-11 shrink-0 ml-1.5 sm:ml-2 hover:bg-primary/90 shadow-sm transition-all duration-100 ease-out-default active:scale-[0.93] select-none"
-            disabled={stock === 0}
-            onClick={handleAddToCart}
-            title="Añadir a carrito"
-          >
-            <ShoppingCart className="h-4 w-4 sm:h-5 sm:w-5" />
-          </Button>
+          {isPurchasable ? (
+            <Button
+              variant="default"
+              size="icon"
+              className="rounded-full h-9 w-9 sm:h-11 sm:w-11 shrink-0 ml-1.5 sm:ml-2 hover:bg-primary/90 shadow-sm transition-all duration-100 ease-out-default active:scale-[0.93] select-none"
+              disabled={!isAvailable}
+              onClick={handleAddToCart}
+              title="Añadir a carrito"
+            >
+              <ShoppingCart className="h-4 w-4 sm:h-5 sm:w-5" />
+            </Button>
+          ) : (
+            <Button variant="outline" size="sm" className="h-auto min-h-9 max-w-full whitespace-normal px-2 text-xs" asChild>
+              <a
+                href={productWhatsAppUrl({ id, name }, displayPrice)}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={(event) => event.stopPropagation()}
+                onKeyDown={(event) => event.stopPropagation()}
+              >
+                <MessageCircle className="mr-1 h-4 w-4 shrink-0" aria-hidden="true" />
+                Consultar por WhatsApp
+              </a>
+            </Button>
+          )}
         </div>
       </div>
     </div>

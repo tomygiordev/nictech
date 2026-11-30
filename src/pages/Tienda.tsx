@@ -38,7 +38,9 @@ import { storefrontSupabase } from '@/integrations/supabase/types.extensions';
 import { hasValidDiscount } from '@/lib/pricing';
 import { pickPrimaryImage } from '@/lib/product-gallery';
 import { useStorefrontPromotionPrices } from '@/hooks/use-storefront-promotion-prices';
+import { useStorefrontProductDisplay } from '@/hooks/use-storefront-product-display';
 import { resolveDisplayPrice } from '@/lib/promo-pricing';
+import type { StockDisplayMode } from '@/lib/web-stock-display';
 import { BUSINESS_INFO } from '@/config/business-info';
 import { SITE_URL, buildProductPath, canonicalProductUrl, findProductByParam } from '@/lib/product-url';
 
@@ -62,7 +64,9 @@ interface Product {
   legacy_original_price?: number | null;
   sale_expires_at?: string | null;
   legacy_sale_expires_at?: string | null;
-  stock: number;
+  displayStock?: number | null;
+  isAvailable?: boolean;
+  isPurchasable?: boolean;
   image_url: string | null;
   additional_images: string[] | null;
   description: string | null;
@@ -76,6 +80,8 @@ interface Product {
   variantPrices?: number[];
   activeVariants?: ProductVariantSummary[];
   hasPromo?: boolean;
+  isFeatured?: boolean;
+  stockDisplayMode?: StockDisplayMode;
 }
 
 interface SmartphoneModel {
@@ -171,9 +177,9 @@ const Tienda = () => {
   const fetchProducts = async () => {
     const [productsRes, categoriesRes, modelsRes, brandsRes] = await Promise.all([
       storefrontSupabase.from('products')
-        .select('id, name, category_id, price, price_usd, stock, image_url, additional_images, description, tags, model_id, brand_id, condition, original_price, sale_expires_at, category:categories(id, name), product_variants(*)')
+        .select('id, name, category_id, price, price_usd, image_url, additional_images, description, tags, model_id, brand_id, ' +
+          'condition, original_price, sale_expires_at, category:categories(id, name), product_variants(id, price, is_active, image_url)')
         .eq('is_active', true)
-        .gt('stock', 0)
         .order('created_at', { ascending: false }),
       supabase.from('categories' as any).select('id, name').order('name', { ascending: true }),
       supabase.from('models' as any).select('id, name, brand_id, brand:brands(name)'),
@@ -194,7 +200,6 @@ const Tienda = () => {
           name: item.name,
           category_id: item.category_id,
           price: item.price,
-          stock: item.stock,
           image_url: pickPrimaryImage(item.image_url, item.product_variants),
           additional_images: item.additional_images || [],
           description: item.description,
@@ -251,6 +256,7 @@ const Tienda = () => {
 
   const productIds = useMemo(() => products.map((product) => product.id), [products]);
   const { index: promotionIndex } = useStorefrontPromotionPrices(productIds);
+  const { index: displayIndex, isLoading: isDisplayLoading } = useStorefrontProductDisplay(productIds);
 
   const resolvedProducts = useMemo(() => {
     return products.map((product) => {
@@ -294,6 +300,7 @@ const Tienda = () => {
         ? cheapestVariant.price
         : resolvedBase.price;
 
+      const displayMeta = displayIndex?.get(product.id);
       return {
         ...product,
         legacy_price: product.price,
@@ -303,6 +310,11 @@ const Tienda = () => {
         original_price: resolvedOriginalPrice,
         sale_expires_at: resolvedSaleExpiresAt,
         variantPrices,
+        isFeatured: displayMeta?.is_featured ?? false,
+        stockDisplayMode: displayMeta?.stock_display_mode ?? 'availability',
+        displayStock: displayMeta?.display_stock ?? null,
+        isAvailable: displayMeta?.is_available === true,
+        isPurchasable: displayMeta?.is_purchasable === true,
         hasPromo: hasValidDiscount({
           price: discountCheckPrice,
           originalPrice: resolvedOriginalPrice,
@@ -310,7 +322,7 @@ const Tienda = () => {
         }),
       };
     });
-  }, [products, promotionIndex]);
+  }, [products, promotionIndex, displayIndex]);
 
   const maxPrice = useMemo(() => {
     if (resolvedProducts.length === 0) return 0;
@@ -344,6 +356,11 @@ const Tienda = () => {
     const getPropensityScore = (product: Product) => {
       let score = clickCounts.get(product.id) || 0;
 
+      // 0. Featured boost: products marked as featured in ERP Web Catalog
+      if (product.isFeatured) {
+        score += 25;
+      }
+
       // 1. Promo boost: offers have higher sales propensity (boost by 5 points)
       const hasActivePromo = Boolean(product.hasPromo);
       if (hasActivePromo) {
@@ -351,8 +368,8 @@ const Tienda = () => {
       }
 
       // 2. Scarcity/Sales Velocity boost: low stock (1-5 units) implies high demand or urgency
-      if (product.stock > 0 && product.stock <= 5) {
-        score += (6 - product.stock);
+      if (product.displayStock != null && product.displayStock > 0 && product.displayStock <= 5) {
+        score += (6 - product.displayStock);
       }
 
       // 3. Visual boost: products with images have much higher conversion propensity (boost by 3 points)
@@ -535,7 +552,7 @@ const Tienda = () => {
 
   // Sincroniza el producto abierto con la URL /producto/:productId
   useEffect(() => {
-    if (loading) return;
+    if (loading || isDisplayLoading) return;
 
     if (!productId) {
       if (!location.pathname.startsWith('/producto/')) {
@@ -549,7 +566,7 @@ const Tienda = () => {
     if (matchedProduct && productId !== buildProductPath(matchedProduct).slice('/producto/'.length)) {
       navigate(buildProductPath(matchedProduct), { replace: true });
     }
-  }, [productId, resolvedProducts, loading, location.pathname, navigate]);
+  }, [productId, resolvedProducts, loading, isDisplayLoading, location.pathname, navigate]);
 
   const handleOpenProduct = (product: Product, trackClick = true) => {
     if (trackClick) {
@@ -584,7 +601,7 @@ const Tienda = () => {
           priceCurrency: 'ARS',
           price: resolvedSelectedProduct.price,
           availability:
-            resolvedSelectedProduct.stock > 0
+            resolvedSelectedProduct.isAvailable && resolvedSelectedProduct.isPurchasable
               ? 'https://schema.org/InStock'
               : 'https://schema.org/OutOfStock',
           url: canonicalProductUrl(resolvedSelectedProduct),
@@ -604,7 +621,7 @@ const Tienda = () => {
     })),
   };
 
-  const productNotFound = Boolean(productId && !loading && !findProductByParam(productId, resolvedProducts));
+  const productNotFound = Boolean(productId && !loading && !isDisplayLoading && !findProductByParam(productId, resolvedProducts));
   if (productNotFound) return <NotFound product />;
 
   return (
@@ -874,7 +891,7 @@ const Tienda = () => {
                   </Select>
                 </div>
 
-                {loading ? (
+                {loading || isDisplayLoading ? (
                   <div className="flex items-center justify-center py-20">
                     <Loader2 className="h-8 w-8 animate-spin text-primary" />
                   </div>
@@ -914,7 +931,11 @@ const Tienda = () => {
                             price_usd={product.price_usd}
                             original_price={product.original_price}
                             sale_expires_at={product.sale_expires_at}
-                            stock={product.stock}
+                            displayStock={product.displayStock ?? null}
+                            isAvailable={product.isAvailable ?? false}
+                            isPurchasable={product.isPurchasable === true}
+                            stockDisplayMode={product.stockDisplayMode}
+                            isFeatured={product.isFeatured}
                             image_url={product.image_url || undefined}
                             description={product.description || undefined}
                             category={product.category?.name || 'Varios'}
@@ -1011,6 +1032,7 @@ const Tienda = () => {
         isOpen={!!resolvedSelectedProduct}
         onClose={handleCloseProduct}
         promotionIndex={promotionIndex}
+        stockDisplayMode={resolvedSelectedProduct?.stockDisplayMode}
       />
     </>
   );

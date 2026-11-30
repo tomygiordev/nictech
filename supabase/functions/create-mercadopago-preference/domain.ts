@@ -15,7 +15,6 @@ export interface AggregatedCartItem {
 export interface ProductRecord {
   id: string;
   name: string;
-  stock: number;
   image_url: string | null;
 }
 
@@ -23,7 +22,6 @@ export interface VariantRecord {
   id: string;
   product_id: string | null;
   color: string;
-  stock: number;
   image_url: string | null;
 }
 
@@ -115,12 +113,6 @@ export function validateCatalogItems(
       throw new Error(`La variante seleccionada de ${product.name} ya no está disponible`);
     }
 
-    const availableStock = variant?.stock ?? product.stock;
-    if (item.quantity > availableStock) {
-      const label = variant ? `${product.name} (${variant.color})` : product.name;
-      throw new Error(`Stock insuficiente para ${label}. Quedan ${availableStock}`);
-    }
-
     return {
       product_id: product.id,
       variant_id: variant?.id ?? null,
@@ -179,4 +171,33 @@ export function buildMercadoPagoItems(items: ValidatedCheckoutItem[]) {
     quantity: item.quantity,
     unit_price: item.unit_price,
   }));
+}
+
+export function isDefinitivePreferenceRejection(status: number): boolean {
+  return [400, 401, 403, 404, 422].includes(status);
+}
+
+const PREFERENCE_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+export function preferenceRequestedUntil(now: number): string {
+  return new Date(now + PREFERENCE_WINDOW_MS).toISOString();
+}
+
+export function preferenceValidity(requestedUntil: string) {
+  const until = new Date(requestedUntil);
+  return {
+    expires: true,
+    expiration_date_from: new Date(until.getTime() - PREFERENCE_WINDOW_MS).toISOString(),
+    expiration_date_to: until.toISOString(),
+    date_of_expiration: until.toISOString(),
+  };
+}
+
+export function confirmedPreferenceExpiry(response: Record<string, unknown>, requestedUntil: string): string | null {
+  if (response.expires === false || typeof response.expiration_date_to !== "string") return null;
+  const expiry = Date.parse(response.expiration_date_to);
+  if (!Number.isFinite(expiry)) return null;
+  const offlineExpiry = typeof response.date_of_expiration === "string" ? Date.parse(response.date_of_expiration) : expiry;
+  if (!Number.isFinite(offlineExpiry)) return null;
+  return new Date(Math.max(Date.parse(requestedUntil), expiry, offlineExpiry)).toISOString();
 }

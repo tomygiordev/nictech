@@ -48,6 +48,9 @@ const Probe = () => {
   const auth = useErpAuth();
   return <output data-testid="auth-state">{JSON.stringify({
     user: auth.session?.user.id ?? null,
+    token: auth.session?.access_token ?? null,
+    permissions: auth.permissions,
+    branches: auth.branchIds,
     organization: auth.organizationId,
     loading: auth.loading,
     error: auth.error,
@@ -90,6 +93,23 @@ describe("ERP auth session and permission lifecycle", () => {
     await waitFor(() => expect(state()).toMatchObject({ user: userId, organization: organizationId, loading: false, allowed: true }));
   });
 
+  it.each(["TOKEN_REFRESHED", "SIGNED_IN"] as const)("preserves the mounted child on %s for the same user", async (event) => {
+    mocks.getSession.mockResolvedValue({ data: { session: sessionFor() }, error: null });
+    render(
+      <ErpAuthProvider>
+        <Probe />
+        <ErpAccessGate><input aria-label="Borrador" /></ErpAccessGate>
+      </ErpAuthProvider>,
+    );
+    const input = await screen.findByRole("textbox", { name: "Borrador" });
+    fireEvent.change(input, { target: { value: "Producto nuevo" } });
+    act(() => onAuthChange(event, { ...sessionFor(), access_token: "new-token" }));
+    expect(state()).toMatchObject({ loading: false, allowed: true, organization: organizationId, token: "new-token" });
+    expect(screen.getByRole("textbox", { name: "Borrador" })).toBe(input);
+    expect(input).toHaveValue("Producto nuevo");
+    expect(mocks.rpc).toHaveBeenCalledOnce();
+  });
+
   it("cancels the pending context on sign out and ignores its late response", async () => {
     const pending = deferred<{ data: ReturnType<typeof contextFor>; error: null }>();
     let signal: AbortSignal | undefined;
@@ -118,6 +138,29 @@ describe("ERP auth session and permission lifecycle", () => {
     await waitFor(() => expect(state().allowed).toBe(true));
     await act(async () => oldRequest.resolve({ data: contextFor(), error: null }));
     expect(state()).toMatchObject({ user: otherUserId, allowed: true, error: null });
+  });
+
+  it("clears account A context before loading the distinct account B context", async () => {
+    const otherOrganizationId = "10000000-0000-0000-0000-000000000002";
+    const nextContext = {
+      ...contextFor(otherUserId),
+      organization_id: otherOrganizationId,
+      branch_ids: ["90000000-0000-0000-0000-000000000002"],
+      permissions: ["quotes.view"],
+    };
+    const pending = deferred<{ data: typeof nextContext; error: null }>();
+    renderAuth();
+    act(() => onAuthChange("SIGNED_IN", sessionFor()));
+    await waitFor(() => expect(state()).toMatchObject({ organization: organizationId, permissions: ["sales.create"] }));
+    mocks.rpc.mockImplementation(() => ({ abortSignal: () => pending.promise }));
+    act(() => onAuthChange("SIGNED_IN", sessionFor(otherUserId)));
+    expect(state()).toMatchObject({ organization: null, permissions: [], branches: [], allowed: false });
+    await waitFor(() => expect(mocks.rpc).toHaveBeenCalledTimes(2));
+    await act(async () => pending.resolve({ data: nextContext, error: null }));
+    expect(state()).toMatchObject({
+      user: otherUserId, organization: otherOrganizationId, permissions: ["quotes.view"],
+      branches: nextContext.branch_ids, allowed: false, loading: false,
+    });
   });
 
   it("ignores an initial getSession snapshot that resolves after an auth event", async () => {

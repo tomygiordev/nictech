@@ -10,8 +10,8 @@ import {
 } from "./modules";
 
 describe("ERP Modules & Workspaces Taxonomy", () => {
-  it("has exactly 28 canonical modules", () => {
-    expect(ERP_MODULES).toHaveLength(28);
+  it("has exactly 33 canonical modules", () => {
+    expect(ERP_MODULES).toHaveLength(33);
   });
 
   it("has no duplicate module ids", () => {
@@ -20,8 +20,8 @@ describe("ERP Modules & Workspaces Taxonomy", () => {
     expect(uniqueIds.size).toBe(ids.length);
   });
 
-  it("has exactly 19 unified workspaces", () => {
-    expect(ERP_WORKSPACES).toHaveLength(19);
+  it("has exactly 25 workspaces", () => {
+    expect(ERP_WORKSPACES).toHaveLength(25);
   });
 
   it("has no duplicate workspace ids", () => {
@@ -36,29 +36,43 @@ describe("ERP Modules & Workspaces Taxonomy", () => {
     }
   });
 
-  it("covers all 28 modules exactly once across all 19 workspaces", () => {
+  it("covers all 33 modules exactly once across all 25 workspaces", () => {
     const allAssignedModules = ERP_WORKSPACES.flatMap((w) => w.moduleIds);
-    expect(allAssignedModules).toHaveLength(28);
+    expect(allAssignedModules).toHaveLength(33);
 
     const uniqueAssigned = new Set(allAssignedModules);
-    expect(uniqueAssigned.size).toBe(28);
+    expect(uniqueAssigned.size).toBe(33);
 
     const canonicalIds = ERP_MODULES.map((m) => m.id).sort();
     const assignedIds = [...allAssignedModules].sort();
     expect(assignedIds).toEqual(canonicalIds);
   });
 
+  it("groups Página web modules under the dedicated web area", () => {
+    const webModuleIds = ERP_MODULES.filter((m) => m.area === "web").map((m) => m.id);
+    expect(webModuleIds).toEqual(["online-orders", "web-catalog", "web-pricing", "web-stock"]);
+
+    const webWorkspaceIds = ERP_WORKSPACES.filter((w) => w.area === "web").map((w) => w.id);
+    expect(webWorkspaceIds).toEqual(["online-orders", "web-catalog", "web-pricing", "web-stock"]);
+  });
+
+  it("exige web.manage para administrar la publicación, sin habilitarla al cajero", () => {
+    for (const id of ["web-catalog", "web-pricing", "web-stock"]) {
+      expect(getErpModuleById(id)?.permission).toBe("web.manage");
+    }
+  });
+
   it("correctly retrieves modules and workspaces via helpers", () => {
     expect(getErpModuleById("pricing")?.permission).toBe("pricing.view");
-    expect(getErpModuleById("stock-counts")).toBeUndefined();
+    expect(getErpModuleById("stock-counts")?.permission).toBe("stock.view");
     expect(getErpModuleById("non-existent")).toBeUndefined();
 
-    expect(getErpWorkspaceById("catalog")?.label).toBe("Catálogo y precios");
+    expect(getErpWorkspaceById("catalog")?.label).toBe("Catálogo de productos");
     expect(getErpWorkspaceById("non-existent")).toBeUndefined();
 
-    expect(getErpWorkspaceByModuleId("pricing")?.id).toBe("catalog");
+    expect(getErpWorkspaceByModuleId("pricing")?.id).toBe("pricing");
     expect(getErpWorkspaceByModuleId("labels")?.id).toBe("stock");
-    expect(getErpWorkspaceByModuleId("stock-counts")).toBeUndefined();
+    expect(getErpWorkspaceByModuleId("stock-counts")?.id).toBe("stock-counts");
     expect(getErpWorkspaceByModuleId("suppliers")?.id).toBe("purchases");
     expect(getErpWorkspaceByModuleId("warranties")?.id).toBe("repairs");
     expect(getErpWorkspaceByModuleId("profitability")?.id).toBe("accounting");
@@ -80,22 +94,38 @@ describe("ERP Modules & Workspaces Taxonomy", () => {
 });
 
 describe("ERP module visibility", () => {
-  it("defaults to the launch profile including pricing, users and settings", () => {
+  it("defaults to the launch profile including commercial modules, pc-builds, users and settings", () => {
     expect(getVisibleErpModules()).toEqual(ERP_SALIDA_MODULES);
+    expect(getVisibleErpModules()).toContain("online-orders");
+    expect(getVisibleErpModules()).toContain("web-catalog");
+    expect(getVisibleErpModules()).toContain("web-pricing");
+    expect(getVisibleErpModules()).toContain("web-stock");
     expect(getVisibleErpModules()).toContain("pricing");
+    expect(getVisibleErpModules()).toContain("quotes");
+    expect(getVisibleErpModules()).toContain("sales");
+    expect(getVisibleErpModules()).toContain("reports");
+    expect(getVisibleErpModules()).toContain("purchases");
+    expect(getVisibleErpModules()).toContain("suppliers");
+    expect(getVisibleErpModules()).toContain("pc-builds");
+    expect(ERP_SALIDA_MODULES.indexOf("quotes")).toBe(ERP_SALIDA_MODULES.indexOf("repairs") + 1);
     expect(getVisibleErpModules()).toContain("users");
     expect(getVisibleErpModules()).toContain("settings");
-    expect(getVisibleErpModules()).not.toContain("purchases");
+    expect(getVisibleErpModules()).not.toContain("accounting");
   });
 
-  it("shows all modules for completo without stock-counts", () => {
+  it("shows all modules for completo including stock-counts", () => {
     const visible = getVisibleErpModules({ profile: "completo" });
     expect(visible).toEqual(ERP_MODULES.map((m) => m.id));
-    expect(visible).not.toContain("stock-counts");
+    expect(visible).toContain("stock-counts");
   });
 
-  it("uses the optional custom selection in canonical order and excludes stock-counts", () => {
-    expect(getVisibleErpModules({ profile: "salida", visible: ["settings", "pos", "pos", "stock-counts"] })).toEqual(["pos", "settings"]);
+  it("uses the optional custom selection in canonical order", () => {
+    expect(
+      getVisibleErpModules({
+        profile: "salida",
+        visible: ["settings", "pos", "pos", "stock-counts"],
+      }),
+    ).toEqual(["pos", "stock-counts", "settings"]);
     expect(getVisibleErpModules({ profile: "completo", visible: [] })).toEqual([]);
   });
 });

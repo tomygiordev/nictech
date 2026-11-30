@@ -30,6 +30,9 @@ export type PosPaymentLineInput = {
   cash_session_id: string | null;
   amount: number;
   currency_code?: string;
+  installment_count?: number;
+  surcharge_percent?: number;
+  surcharge_amount?: number;
 };
 
 export type PosSaleInput = {
@@ -47,4 +50,6 @@ export type InvoiceKind = "fiscal" | "non_fiscal";
 
 export type PosInvoiceSaleInput = PosSaleInput & {
   invoiceKind: InvoiceKind;
+  shippingChargedArs?: number;
+  shippingCostArs?: number;
 };

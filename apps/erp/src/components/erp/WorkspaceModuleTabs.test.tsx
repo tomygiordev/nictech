@@ -39,7 +39,7 @@ describe("WorkspaceModuleTabs", () => {
 
     const tabs = screen.getAllByRole("tab");
     expect(tabs).toHaveLength(2);
-    expect(tabs[0]).toHaveTextContent("Productos y servicios");
+    expect(tabs[0]).toHaveTextContent("Catálogo de productos");
     expect(tabs[0]).toHaveAttribute("aria-selected", "true");
     expect(tabs[1]).toHaveTextContent("Precios y monedas");
     expect(tabs[1]).toHaveAttribute("aria-selected", "false");

@@ -21,13 +21,20 @@ import {
   ChevronUp,
   ChevronDown,
 } from "lucide-react";
-import { WorkspaceHeader, StatePanel, FeedbackAlert } from "../../components/erp/WorkspaceUi";
+import {
+  WorkspaceHeader,
+  StatePanel,
+  FeedbackAlert,
+  Modal,
+} from "../../components/erp/WorkspaceUi";
 import { formatCurrency } from "../../lib/formatters";
 import { supabase } from "../../lib/supabase";
 import { useErpAuth } from "../../auth/ErpAuthContext";
 import { canSubmitWithExchangeRate, ERP_BASE_CURRENCY } from "./schemas";
 import {
   calculatePosCartTotals,
+  fromScaledBigInt,
+  toArbitraryScaledBigInt,
   div4,
   mul4,
   POS_MAX_AMOUNT_ARS,
@@ -42,6 +49,7 @@ import {
 } from "./posReceiptFlow";
 import { PosReceiptPanel } from "./PosReceiptPanel";
 import type { InvoiceKind } from "./types";
+import { calculateInstallmentSurcharge, listPaymentPlans, type PaymentMethodPlans } from "../payments/installmentPlans";
 
 type PaymentKind = "cash" | "card" | "qr" | "transfer";
 
@@ -68,6 +76,8 @@ export interface PosProductItem {
   code: string;
   name: string;
   category: string;
+  supplierCode?: string | null;
+  secondaryCode?: string | null;
   priceArs: number;
   promotionListPriceArs?: number;
   priceUsd: number;
@@ -76,6 +86,7 @@ export interface PosProductItem {
   inventoryTracking: "none" | "quantity" | "serial" | "imei";
   hasVariants: boolean;
   variants: PosVariantItem[];
+  productBarcodes: string[];
   barcodes: string[];
   inventoryUnits: PosInventoryUnit[];
   isPriceOutOfRange?: boolean;
@@ -103,8 +114,16 @@ interface RawProductData {
   id: string;
   internal_code: string;
   internal_name: string;
+  supplier_code?: string | null;
+  secondary_code?: string | null;
   inventory_tracking: "none" | "quantity" | "serial" | "imei";
   product_categories?: { name: string } | null;
+  product_identifiers?: Array<{
+    kind: string;
+    value: string;
+    variant_id?: string | null;
+    is_active?: boolean;
+  }> | null;
   product_variants?: Array<{
     id: string;
     code: string;
@@ -173,6 +192,8 @@ const posCheckoutSchema = z.object({
   ),
   customerName: z.string().trim().min(1, "Ingresá el nombre del cliente.").max(120, "El nombre no puede superar 120 caracteres."),
 });
+const shippingSchema = z.string().regex(/^\d+(\.\d{1,2})?$/, "Ingresá un importe con hasta dos decimales.")
+  .refine((value) => Number(value) <= POS_MAX_AMOUNT_ARS, "El importe supera el máximo permitido.");
 
 type PosCheckoutValues = z.infer<typeof posCheckoutSchema>;
 type PosCheckoutInput = z.input<typeof posCheckoutSchema>;
@@ -198,6 +219,8 @@ export const PosWorkspace: React.FC<PosWorkspaceProps> = ({ coordinator: externa
   const [branches, setBranches] = useState<BranchOption[]>([]);
   const [locations, setLocations] = useState<LocationOption[]>([]);
   const [paymentMethods, setPaymentMethods] = useState<PaymentMethodOption[]>([]);
+  const [paymentPlans, setPaymentPlans] = useState<PaymentMethodPlans[]>([]);
+  const [installmentCount, setInstallmentCount] = useState<number | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [dollarRate, setDollarRate] = useState<number | null>(null);
   const [activeTab, setActiveTab] = useState<string>("all");
@@ -208,6 +231,10 @@ export const PosWorkspace: React.FC<PosWorkspaceProps> = ({ coordinator: externa
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(null);
   const [lastTicket, setLastTicket] = useState<ConfirmedTicketState | null>(null);
   const [cartDrawerOpen, setCartDrawerOpen] = useState<boolean>(false);
+  const [shippingOpen, setShippingOpen] = useState(false);
+  const [shippingCharged, setShippingCharged] = useState("0");
+  const [shippingCost, setShippingCost] = useState("0");
+  const [variantPickerProduct, setVariantPickerProduct] = useState<PosProductItem | null>(null);
   const receiptPanelRef = useRef<HTMLDivElement | null>(null);
   const coordinatorRef = useRef<PosCoordinator | null>(null);
   if (!coordinatorRef.current) {
@@ -242,6 +269,7 @@ export const PosWorkspace: React.FC<PosWorkspaceProps> = ({ coordinator: externa
       });
       coordinator.notifyCartCleared();
       setCart([]);
+      setShippingOpen(false); setShippingCharged("0"); setShippingCost("0");
     }
   }, [coordinator, organizationId]);
 
@@ -257,7 +285,7 @@ export const PosWorkspace: React.FC<PosWorkspaceProps> = ({ coordinator: externa
       onLoading: setLoading,
       onError: (message) => setFeedback({ type: "error", message }),
       load: async () => {
-      const [fxResult, branchResult, locationResult, paymentResult, productResult, unitResult] = await Promise.all([
+      const [fxResult, branchResult, locationResult, paymentResult, productResult, unitResult, plans] = await Promise.all([
         supabase
           .from("exchange_rate_snapshots")
           .select("rate_to_base")
@@ -291,8 +319,11 @@ export const PosWorkspace: React.FC<PosWorkspaceProps> = ({ coordinator: externa
             id,
             internal_code,
             internal_name,
+            supplier_code,
+            secondary_code,
             inventory_tracking,
             product_categories:product_categories!products_category_organization_fk(name),
+            product_identifiers(kind, value, variant_id, is_active),
             product_variants(id, code, name, is_active, product_identifiers(kind, value, is_active)),
             stock_balances(location_id, quantity_on_hand, quantity_reserved, variant_id)
           `)
@@ -301,6 +332,10 @@ export const PosWorkspace: React.FC<PosWorkspaceProps> = ({ coordinator: externa
           .eq("can_sell", true)
           .order("internal_name"),
         supabase.rpc("list_available_inventory_units_for_pos"),
+        listPaymentPlans().catch((error: unknown) => {
+          if (typeof error === "object" && error !== null && "code" in error && error.code === "PGRST202") return [];
+          throw error;
+        }),
       ]);
 
       const firstError = [
@@ -447,13 +482,23 @@ export const PosWorkspace: React.FC<PosWorkspaceProps> = ({ coordinator: externa
                 0,
               );
 
-        const allBarcodes = variants.flatMap((v) => v.barcodes);
+        const productBarcodes = (p.product_identifiers || [])
+          .filter((pi) => pi.kind === "barcode" && pi.is_active !== false && !pi.variant_id)
+          .map((pi) => pi.value)
+          .filter(Boolean);
+        const allBarcodes = Array.from(
+          new Set([...productBarcodes, ...variants.flatMap((v) => v.barcodes)]),
+        );
+        const supplierCode = p.supplier_code?.trim() || null;
+        const secondaryCode = p.secondary_code?.trim() || null;
 
         return {
           id: p.id,
           code: p.internal_code || p.id.slice(0, 8).toUpperCase(),
           name: p.internal_name,
           category: catName,
+          supplierCode,
+          secondaryCode,
           priceArs: base.price,
           priceUsd: baseUsd,
           promotionListPriceArs: base.promotionListPriceArs,
@@ -462,6 +507,7 @@ export const PosWorkspace: React.FC<PosWorkspaceProps> = ({ coordinator: externa
           inventoryTracking: p.inventory_tracking,
           hasVariants,
           variants,
+          productBarcodes,
           barcodes: allBarcodes,
           inventoryUnits: simpleUnits.map((unit) => ({
             id: unit.id,
@@ -472,10 +518,10 @@ export const PosWorkspace: React.FC<PosWorkspaceProps> = ({ coordinator: externa
         };
       });
 
-      return { mapped, branchOptions, locationOptions, methodOptions, currentRate,
+      return { mapped, branchOptions, locationOptions, methodOptions, plans, currentRate,
         resolvedBranchId, resolvedLocationId, resolvedPaymentId };
       },
-      apply: ({ mapped, branchOptions, locationOptions, methodOptions, currentRate,
+      apply: ({ mapped, branchOptions, locationOptions, methodOptions, plans, currentRate,
         resolvedBranchId, resolvedLocationId, resolvedPaymentId }) => {
       // Adopt defaults in ONE validated synchronous block:
       // Update coordinator internal context before form so coordinator authority is updated first
@@ -493,6 +539,7 @@ export const PosWorkspace: React.FC<PosWorkspaceProps> = ({ coordinator: externa
       setBranches(branchOptions);
       setLocations(locationOptions);
       setPaymentMethods(methodOptions);
+      setPaymentPlans(plans);
       setDollarRate(currentRate);
       setProducts(mapped);
 
@@ -535,8 +582,14 @@ export const PosWorkspace: React.FC<PosWorkspaceProps> = ({ coordinator: externa
       const matchSearch =
         p.name.toLowerCase().includes(q) ||
         p.code.toLowerCase().includes(q) ||
+        (p.supplierCode?.toLowerCase().includes(q) ?? false) ||
+        (p.secondaryCode?.toLowerCase().includes(q) ?? false) ||
         p.barcodes.some((b) => b.toLowerCase().includes(q)) ||
-        p.variants.some((v) => v.name.toLowerCase().includes(q) || v.code.toLowerCase().includes(q));
+        p.variants.some((v) =>
+          v.name.toLowerCase().includes(q)
+          || v.code.toLowerCase().includes(q)
+          || v.barcodes.some((b) => b.toLowerCase().includes(q)),
+        );
 
       return matchCat && matchSearch;
     });
@@ -546,15 +599,15 @@ export const PosWorkspace: React.FC<PosWorkspaceProps> = ({ coordinator: externa
     product: PosProductItem,
     variant?: PosVariantItem,
     inventoryUnit?: PosInventoryUnit,
-  ) => {
-    if (coordinator.isCheckoutActive() || submittingSale) return;
+  ): boolean => {
+    if (coordinator.isCheckoutActive() || submittingSale) return false;
     const requiresUnit = product.inventoryTracking === "serial" || product.inventoryTracking === "imei";
     if (requiresUnit && !inventoryUnit) {
       setFeedback({
         type: "error",
         message: `Seleccioná el ${product.inventoryTracking === "imei" ? "IMEI" : "número de serie"} específico de ${product.name}.`,
       });
-      return;
+      return false;
     }
 
     const key = `${product.id}:${variant ? variant.id : "base"}:${inventoryUnit?.id || "quantity"}`;
@@ -568,29 +621,33 @@ export const PosWorkspace: React.FC<PosWorkspaceProps> = ({ coordinator: externa
         type: "error",
         message: rangeError || `El artículo ${product.name} tiene un precio fuera de rango permitido.`,
       });
-      return;
+      return false;
     }
     const baseDisplayName = variant ? `${product.name} (${variant.name})` : product.name;
     const displayName = inventoryUnit ? `${baseDisplayName} · ${inventoryUnit.label}` : baseDisplayName;
     const displayCode = variant ? variant.code : product.code;
+
+    const currentExisting = cart.find((item) => item.key === key);
+    const currentLineQty = currentExisting ? currentExisting.quantity : 0;
+    if (requiresUnit && currentExisting) {
+      setFeedback({ type: "error", message: `${displayName} ya está agregado al carrito.` });
+      return false;
+    }
+    if (tracksInventory && currentLineQty + 1 > targetStock) {
+      setFeedback({
+        type: "error",
+        message: `Stock insuficiente para ${displayName}. Máximo disponible: ${targetStock}`,
+      });
+      return false;
+    }
 
     coordinator.notifyCartModified();
     setCart((prev) => {
       const existing = prev.find((item) => item.key === key);
       const currentQty = existing ? existing.quantity : 0;
 
-      if (requiresUnit && existing) {
-        setFeedback({ type: "error", message: `${displayName} ya está agregado al carrito.` });
-        return prev;
-      }
-
-      if (tracksInventory && currentQty + 1 > targetStock) {
-        setFeedback({
-          type: "error",
-          message: `Stock insuficiente para ${displayName}. Máximo disponible: ${targetStock}`,
-        });
-        return prev;
-      }
+      if (requiresUnit && existing) return prev;
+      if (tracksInventory && currentQty + 1 > targetStock) return prev;
 
       if (existing) {
         return prev.map((item) =>
@@ -618,32 +675,73 @@ export const PosWorkspace: React.FC<PosWorkspaceProps> = ({ coordinator: externa
         },
       ];
     });
+    return true;
   };
 
   const handleBarcodeSubmit = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (coordinator.isCheckoutActive() || submittingSale) return;
     if (e.key !== "Enter" || !search.trim()) return;
+    e.preventDefault();
 
     const term = search.trim().toLowerCase();
+    const variantMatches: Array<{ prod: PosProductItem; variant: PosVariantItem }> = [];
     for (const prod of products) {
       for (const v of prod.variants) {
         if (v.barcodes.some((b) => b.toLowerCase() === term) || v.code.toLowerCase() === term) {
-          addToCart(prod, v, v.inventoryUnits[0]);
-          setSearch("");
-          setFeedback({ type: "success", message: `Agregado por código: ${prod.name} (${v.name})` });
-          return;
+          variantMatches.push({ prod, variant: v });
         }
       }
-      if (prod.code.toLowerCase() === term) {
-        if (prod.hasVariants && prod.variants.length > 0) {
-          const firstVariant = prod.variants[0];
-          addToCart(prod, firstVariant, firstVariant.inventoryUnits[0]);
-        } else {
-          addToCart(prod, undefined, prod.inventoryUnits[0]);
-        }
+    }
+    if (variantMatches.length > 1) {
+      setFeedback({
+        type: "error",
+        message: "El código coincide con varias variantes. Elegí el artículo de la lista.",
+      });
+      return;
+    }
+    if (variantMatches.length === 1) {
+      const { prod, variant } = variantMatches[0];
+      const requiresUnit = prod.inventoryTracking === "serial" || prod.inventoryTracking === "imei";
+      if (requiresUnit && variant.inventoryUnits.length !== 1) {
+        setVariantPickerProduct(prod);
+        return;
+      }
+      const added = addToCart(prod, variant, requiresUnit ? variant.inventoryUnits[0] : undefined);
+      if (added) {
+        setSearch("");
+        setFeedback({ type: "success", message: `Agregado por código: ${prod.name} (${variant.name})` });
+      }
+      return;
+    }
+
+    const productMatches = products.filter((prod) =>
+      prod.code.toLowerCase() === term
+      || prod.productBarcodes.some((b) => b.toLowerCase() === term)
+      || prod.supplierCode?.toLowerCase() === term
+      || prod.secondaryCode?.toLowerCase() === term,
+    );
+    if (productMatches.length > 1) {
+      setFeedback({
+        type: "error",
+        message: "El código coincide con varios productos. Elegí el artículo de la lista.",
+      });
+      return;
+    }
+    if (productMatches.length === 1) {
+      const prod = productMatches[0];
+      if (prod.hasVariants && prod.variants.length > 0) {
+        setVariantPickerProduct(prod);
+        return;
+      }
+      const requiresUnit = prod.inventoryTracking === "serial" || prod.inventoryTracking === "imei";
+      if (requiresUnit && prod.inventoryUnits.length !== 1) {
+        setVariantPickerProduct(prod);
+        return;
+      }
+      const added = addToCart(prod, undefined, requiresUnit ? prod.inventoryUnits[0] : undefined);
+      if (added) {
         setSearch("");
         setFeedback({ type: "success", message: `Agregado por código: ${prod.name}` });
-        return;
       }
     }
   };
@@ -685,6 +783,7 @@ export const PosWorkspace: React.FC<PosWorkspaceProps> = ({ coordinator: externa
     if (coordinator.isCheckoutActive() || submittingSale) return;
     coordinator.notifyCartCleared();
     setCart([]);
+    setShippingOpen(false); setShippingCharged("0"); setShippingCost("0");
   };
 
   const cartTotals = useMemo(() => {
@@ -703,6 +802,16 @@ export const PosWorkspace: React.FC<PosWorkspaceProps> = ({ coordinator: externa
   const subtotalNetArs = cartTotals.totalNetArs;
   const totalTaxArs = cartTotals.totalTaxArs;
   const subtotalUsd = cartTotals.totalUsd ?? 0;
+  const shippingValid = shippingSchema.safeParse(shippingCharged).success && shippingSchema.safeParse(shippingCost).success;
+  const shippingAmount = shippingOpen && shippingValid ? Number(shippingCharged) : 0;
+  const localShippingCost = shippingOpen && shippingValid ? Number(shippingCost) : 0;
+  const activePlans = paymentPlans.find((method) => method.id === selectedPaymentMethodId)?.installment_plans
+    .filter((plan) => plan.is_active) ?? [];
+  const selectedPlan = activePlans.find((plan) => plan.installment_count === installmentCount)
+    ?? activePlans.find((plan) => plan.installment_count === 1) ?? activePlans[0];
+  const baseTotal = fromScaledBigInt(toArbitraryScaledBigInt(subtotalArs).scaled + toArbitraryScaledBigInt(shippingAmount).scaled);
+  const surcharge = selectedPlan ? calculateInstallmentSurcharge(baseTotal, selectedPlan.surcharge_percent) : 0;
+  const checkoutTotal = fromScaledBigInt(toArbitraryScaledBigInt(baseTotal).scaled + toArbitraryScaledBigInt(surcharge).scaled);
 
   const handleRecover = async (targetDocumentId: string): Promise<void> => {
     await recoverConfirmedTicket(targetDocumentId, setLastTicket);
@@ -720,7 +829,7 @@ export const PosWorkspace: React.FC<PosWorkspaceProps> = ({ coordinator: externa
         setFeedback(null);
       },
       onError: (error) => setFeedback({ type: "error", message: error.message }),
-      onClearCart: () => setCart([]),
+      onClearCart: () => { setCart([]); setShippingOpen(false); setShippingCharged("0"); setShippingCost("0"); },
       onSetSubmittingSale: setSubmittingSale,
       onAfterSaleFetch: () => coordinator.requestAutoFetch(async (token) => {
         await fetchProductsAndSettings({ kind: "fetch", token });
@@ -748,6 +857,10 @@ export const PosWorkspace: React.FC<PosWorkspaceProps> = ({ coordinator: externa
           cartTotals.error ||
           `El importe total supera el límite permitido de $${POS_MAX_AMOUNT_ARS.toLocaleString("es-AR")} ARS.`,
       });
+      return;
+    }
+    if ((shippingOpen && !shippingValid) || checkoutTotal > POS_MAX_AMOUNT_ARS) {
+      setFeedback({ type: "error", message: "Revisá los importes de envío y el total de la venta." });
       return;
     }
     const exchangeRequirement = {
@@ -786,7 +899,11 @@ export const PosWorkspace: React.FC<PosWorkspaceProps> = ({ coordinator: externa
     await coordinator.coordinateCheckout({
       values,
       cart,
-      subtotalArs,
+      subtotalArs: checkoutTotal,
+      shippingChargedArs: shippingAmount,
+      shippingCostArs: localShippingCost,
+      ...(selectedPlan ? { installment: { count: selectedPlan.installment_count,
+        surchargePercent: selectedPlan.surcharge_percent, surchargeAmount: surcharge } } : {}),
       selectedPaymentMethod: selectedMethod,
       dollarRate,
       getExchangeSnapshotFn: async (quoteCurrency) => {
@@ -847,7 +964,7 @@ export const PosWorkspace: React.FC<PosWorkspaceProps> = ({ coordinator: externa
         }
         setFeedback({ type: "error", message: norm.message });
       },
-      onClearCart: () => setCart([]),
+      onClearCart: () => { setCart([]); setShippingOpen(false); setShippingCharged("0"); setShippingCost("0"); },
       onSetStaleQuoteDetected: (stale) => setStaleQuoteDetected(stale),
       onSetSubmittingSale: (submitting) => setSubmittingSale(submitting),
       onAfterSaleFetch: () => coordinator.requestAutoFetch(async (token) => { await fetchProductsAndSettings({ kind: "fetch", token }); }),
@@ -1568,6 +1685,7 @@ export const PosWorkspace: React.FC<PosWorkspaceProps> = ({ coordinator: externa
                     onClick={() => {
                       if (coordinator.isCheckoutActive() || submittingSale) return;
                       if (selectedPaymentMethodId !== method.id) coordinator.notifyCartModified();
+                      if (selectedPaymentMethodId !== method.id) setInstallmentCount(null);
                       checkoutForm.setValue("paymentMethodId", method.id, { shouldValidate: true });
                     }}
                   >
@@ -1577,6 +1695,15 @@ export const PosWorkspace: React.FC<PosWorkspaceProps> = ({ coordinator: externa
                 );
               })}
             </div>
+            {activePlans.length > 0 && <label>Cuotas <select value={selectedPlan?.installment_count ?? ""}
+              disabled={coordinator.isCheckoutActive() || submittingSale || hasUnresolvedAttempt}
+              onChange={(event) => { coordinator.notifyCartModified(); setInstallmentCount(Number(event.target.value)); }}>
+              {activePlans.map((plan) => <option key={plan.id} value={plan.installment_count}>
+                {plan.installment_count} {plan.installment_count === 1 ? "cuota" : "cuotas"}
+                {plan.surcharge_percent ? ` (+${plan.surcharge_percent}%)` : ""}
+              </option>)}
+            </select></label>}
+            {selectedPlan && <p>Recargo: {formatCurrency(surcharge, "ARS")}</p>}
             {!hasTransferMethod && (
               <p style={{ margin: "8px 0 0", fontSize: "11px", color: "var(--text-muted)" }}>
                 Transferencia bancaria no está configurada como medio de pago; QR se registra por separado.
@@ -1591,6 +1718,22 @@ export const PosWorkspace: React.FC<PosWorkspaceProps> = ({ coordinator: externa
           </div>
 
           <div className="pos-cart-footer">
+          <button type="button" className="btn-secondary"
+            disabled={coordinator.isCheckoutActive() || submittingSale || hasUnresolvedAttempt}
+            onClick={() => { coordinator.notifyCartModified(); setShippingOpen(!shippingOpen); }}>
+            {shippingOpen ? "Quitar envío" : "Agregar envío"}
+          </button>
+          {shippingOpen && <div>
+            <label>Cobrado por envío <input type="number" min="0" step="0.01" value={shippingCharged}
+              disabled={coordinator.isCheckoutActive() || submittingSale || hasUnresolvedAttempt} onChange={(event) => {
+                coordinator.notifyCartModified(); setShippingCharged(event.target.value);
+              }} /></label>
+            <label>Costo para el local <input type="number" min="0" step="0.01" value={shippingCost}
+              disabled={coordinator.isCheckoutActive() || submittingSale || hasUnresolvedAttempt} onChange={(event) => {
+                coordinator.notifyCartModified(); setShippingCost(event.target.value);
+              }} /></label>
+            {!shippingValid && <p role="alert">Ingresá importes válidos con hasta dos decimales.</p>}
+          </div>}
           {/* Totals & Confirm */}
           <div
             style={{
@@ -1610,7 +1753,7 @@ export const PosWorkspace: React.FC<PosWorkspaceProps> = ({ coordinator: externa
             >
               <span style={{ fontSize: "12px", color: "var(--text-muted)", fontWeight: 600 }}>Total en Pesos:</span>
               <strong style={{ fontSize: "20px", fontWeight: 900, color: "var(--text-main)" }}>
-                {formatCurrency(subtotalArs, "ARS")}
+                {formatCurrency(checkoutTotal, "ARS")}
               </strong>
             </div>
             <div className="pos-cart-summary-extra" style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
@@ -1709,6 +1852,114 @@ export const PosWorkspace: React.FC<PosWorkspaceProps> = ({ coordinator: externa
           </div>
         </form>
       </div>
+
+      <Modal
+        isOpen={Boolean(variantPickerProduct)}
+        onClose={() => setVariantPickerProduct(null)}
+        title="Elegir variante"
+        subtitle={
+          variantPickerProduct
+            ? `${variantPickerProduct.code} · ${variantPickerProduct.name}`
+            : undefined
+        }
+        icon={Layers}
+        maxWidth="480px"
+      >
+        {variantPickerProduct && (
+          <div style={{ display: "grid", gap: "8px" }}>
+            {variantPickerProduct.hasVariants && variantPickerProduct.variants.length > 0 ? (
+              variantPickerProduct.variants.map((variant) => {
+                const tracks = variantPickerProduct.inventoryTracking !== "none";
+                const requiresUnit =
+                  variantPickerProduct.inventoryTracking === "serial"
+                  || variantPickerProduct.inventoryTracking === "imei";
+                const invalidPrice = variant.isPriceOutOfRange || variant.effectiveGrossPrice < 0;
+                if (requiresUnit) {
+                  return variant.inventoryUnits.length > 0 ? (
+                    variant.inventoryUnits.map((unit) => (
+                      <button
+                        key={unit.id}
+                        type="button"
+                        className="btn-secondary"
+                        disabled={invalidPrice || coordinator.isCheckoutActive() || submittingSale}
+                        onClick={() => {
+                          if (addToCart(variantPickerProduct, variant, unit)) {
+                            setVariantPickerProduct(null);
+                            setSearch("");
+                            setFeedback({
+                              type: "success",
+                              message: `Agregado por código: ${variantPickerProduct.name} (${variant.name})`,
+                            });
+                          }
+                        }}
+                      >
+                        {variant.name} · {unit.label}
+                      </button>
+                    ))
+                  ) : (
+                    <p key={variant.id} style={{ margin: 0, fontSize: "13px", color: "var(--text-muted)" }}>
+                      {variant.name}: sin unidades disponibles.
+                    </p>
+                  );
+                }
+                const outOfStock = tracks && variant.stock <= 0;
+                return (
+                  <button
+                    key={variant.id}
+                    type="button"
+                    className="btn-secondary"
+                    style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}
+                    disabled={outOfStock || invalidPrice || coordinator.isCheckoutActive() || submittingSale}
+                    onClick={() => {
+                      if (addToCart(variantPickerProduct, variant)) {
+                        setVariantPickerProduct(null);
+                        setSearch("");
+                        setFeedback({
+                          type: "success",
+                          message: `Agregado por código: ${variantPickerProduct.name} (${variant.name})`,
+                        });
+                      }
+                    }}
+                  >
+                    <span>
+                      {variant.name}{tracks ? ` (${variant.stock} u.)` : ""}
+                    </span>
+                    <PosAmount
+                      amount={variant.effectiveGrossPrice}
+                      list={variant.promotionListPriceArs}
+                    />
+                  </button>
+                );
+              })
+            ) : variantPickerProduct.inventoryUnits.length > 0 ? (
+              variantPickerProduct.inventoryUnits.map((unit) => (
+                <button
+                  key={unit.id}
+                  type="button"
+                  className="btn-secondary"
+                  disabled={coordinator.isCheckoutActive() || submittingSale}
+                  onClick={() => {
+                    if (addToCart(variantPickerProduct, undefined, unit)) {
+                      setVariantPickerProduct(null);
+                      setSearch("");
+                      setFeedback({
+                        type: "success",
+                        message: `Agregado por código: ${variantPickerProduct.name}`,
+                      });
+                    }
+                  }}
+                >
+                  {variantPickerProduct.inventoryTracking === "imei" ? "IMEI" : "Serie"}: {unit.label}
+                </button>
+              ))
+            ) : (
+              <p style={{ margin: 0, fontSize: "13px", color: "var(--text-muted)" }}>
+                No hay unidades disponibles en esta ubicación.
+              </p>
+            )}
+          </div>
+        )}
+      </Modal>
     </div>
   );
 };

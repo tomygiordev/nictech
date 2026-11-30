@@ -36,22 +36,22 @@ function RepairLaborForm({
     register, watch, setValue, handleSubmit, setError, formState: { errors, isSubmitting },
   } = useForm<RepairLaborInput, unknown, RepairLaborValues>({
     resolver: zodResolver(laborSchema),
-    defaultValues: { description: "", hours: "", unitCost: "", confirmZeroCost: false },
+    defaultValues: { description: "", price: "", confirmZeroCost: false },
   });
-  const unitCost = watch("unitCost");
-  const isZeroCost = unitCost.trim() !== "" && Number(unitCost) === 0;
+  const price = watch("price");
+  const isZeroPrice = price.trim() !== "" && Number(price) === 0;
 
   const submit = handleSubmit(async (values) => {
     try {
       const laborOperationKey = operationKeys.get(orderId) ?? `repair-labor-${crypto.randomUUID()}`;
       operationKeys.set(orderId, laborOperationKey);
-      await recordRepairLabor(orderId, values.description, values.hours, values.unitCost, laborOperationKey);
+      await recordRepairLabor(orderId, values.description, 1, values.price, laborOperationKey);
       operationKeys.delete(orderId);
     } catch (error) {
       setError("root.server", {
         message: resolveIdempotentRepairError(
           error,
-          "No se pudo registrar la mano de obra. Reintentá.",
+          "No se pudo registrar el trabajo. Reintentá.",
           operationKeys,
           orderId,
         ),
@@ -67,20 +67,25 @@ function RepairLaborForm({
   };
 
   return (
-    <Modal isOpen onClose={requestClose} title="Registrar mano de obra" icon={Hammer} scrollBody>
+    <Modal isOpen onClose={requestClose} title="Registrar trabajo" icon={Hammer} scrollBody>
       <form onSubmit={submit} noValidate>
         <fieldset disabled={isSubmitting} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
-          <Field label="Trabajo realizado" required error={errors.description?.message}>
-            {(a11y) => <input {...a11y} {...register("description")} className="erp-form-input" required />}
-          </Field>
-          <Field label="Horas" required error={errors.hours?.message}>
-            {(a11y) => <input {...a11y} {...register("hours")} className="erp-form-input" type="number" step="0.01" min="0.01" required />}
-          </Field>
-          <Field label="Costo por hora en moneda base" required error={errors.unitCost?.message}>
+          <Field label="Trabajo" required error={errors.description?.message}>
             {(a11y) => (
               <input
                 {...a11y}
-                {...register("unitCost", {
+                {...register("description")}
+                className="erp-form-input"
+                placeholder="Ej.: Cambio de módulo, limpieza de placa…"
+                required
+              />
+            )}
+          </Field>
+          <Field label="Precio (ARS)" required error={errors.price?.message}>
+            {(a11y) => (
+              <input
+                {...a11y}
+                {...register("price", {
                   deps: ["confirmZeroCost"],
                   onChange: () => setValue("confirmZeroCost", false),
                 })}
@@ -92,8 +97,8 @@ function RepairLaborForm({
               />
             )}
           </Field>
-          {isZeroCost && (
-            <Field label="Confirmo costo cero" error={errors.confirmZeroCost?.message}>
+          {isZeroPrice && (
+            <Field label="Confirmo precio cero" error={errors.confirmZeroCost?.message}>
               {(a11y) => <input {...a11y} {...register("confirmZeroCost")} type="checkbox" />}
             </Field>
           )}

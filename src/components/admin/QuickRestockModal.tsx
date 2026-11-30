@@ -180,7 +180,7 @@ function generateRestockPDF(snap: RestockSnapshot) {
 
   <div class="footer">
     <strong>Remito de ingreso de stock — uso interno</strong><br>
-    NicTech · ${dateStr}
+    Nictech · ${dateStr}
   </div>
 
   <script>window.onload = () => { window.print(); }</script>

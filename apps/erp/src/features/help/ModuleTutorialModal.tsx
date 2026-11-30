@@ -633,7 +633,7 @@ export const ModuleTutorialModal: React.FC<ModuleTutorialModalProps> = ({
             <div style={{ maxWidth: "750px", margin: "0 auto", display: "flex", flexDirection: "column", gap: "14px" }}>
               <div style={{ background: "var(--surface-white, #ffffff)", padding: "20px", borderRadius: "12px", border: "1px solid var(--border-line, #e2e8f0)" }}>
                 <h3 style={{ margin: "0 0 6px 0", fontSize: "18px", fontWeight: 800, color: "var(--brand-navy, #032068)" }}>
-                  Manual de Uso Operativo del ERP NicTech (PDF)
+                  Manual de Uso Operativo del ERP Nictech (PDF)
                 </h3>
                 <p style={{ margin: "0 0 16px 0", fontSize: "12px", color: "var(--text-muted, #64748b)" }}>
                   Documento exhaustivo con índice funcional, protocolos de caja, cobro en mostrador, servicio técnico, trazabilidad de stock y normativas internas del local.

@@ -213,6 +213,9 @@ export interface CoordinateCheckoutParams<TResult = unknown> {
   };
   cart?: PosSaleCartItem[];
   subtotalArs?: number;
+  shippingChargedArs?: number;
+  shippingCostArs?: number;
+  installment?: { count: number; surchargePercent: number; surchargeAmount: number };
   selectedPaymentMethod?: {
     id: string;
     requires_cash_session: boolean;
@@ -658,6 +661,9 @@ export class PosCoordinator {
       values,
       cart,
       subtotalArs = 0,
+      shippingChargedArs = 0,
+      shippingCostArs = 0,
+      installment,
       selectedPaymentMethod,
       getExchangeSnapshotFn,
       getPosCustomerFn,
@@ -857,6 +863,9 @@ export class PosCoordinator {
         cashSessionId,
         "ARS",
       );
+      const enrichedPaymentLines = installment ? paymentLines.map((line) => ({ ...line,
+        installment_count: installment.count, surcharge_percent: installment.surchargePercent,
+        surcharge_amount: installment.surchargeAmount })) : paymentLines;
 
       const opKey = `pos-${crypto.randomUUID()}`;
       const saleInput: PosInvoiceSaleInput = {
@@ -868,7 +877,9 @@ export class PosCoordinator {
         reason: `Venta Mostrador POS - ${values!.customerName}`,
         invoiceKind: values!.invoiceKind,
         lines,
-        paymentLines,
+        paymentLines: enrichedPaymentLines,
+        ...(shippingChargedArs ? { shippingChargedArs } : {}),
+        ...(shippingCostArs ? { shippingCostArs } : {}),
       };
 
       const rpcArgs = buildCreateSaleWithInvoiceRpcArgs(saleInput);

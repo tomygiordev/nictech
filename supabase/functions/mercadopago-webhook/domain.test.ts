@@ -1,7 +1,25 @@
 import { describe, expect, it } from "vitest";
-import { mapPaymentStatus, normalizeOrderItems } from "./domain";
+import { classifyArchivedPayment, getResetPaymentReplay, mapPaymentStatus, normalizeOrderItems } from "./domain";
 
 describe("Mercado Pago webhook domain", () => {
+  it("distingue devoluciones posteriores de un aprobado archivado", () => {
+    expect(classifyArchivedPayment(mapPaymentStatus("refunded"))).toBe("refund");
+    expect(classifyArchivedPayment(mapPaymentStatus("charged_back"))).toBe("refund");
+    expect(classifyArchivedPayment(mapPaymentStatus("approved"))).toBe("replay");
+    expect(classifyArchivedPayment(mapPaymentStatus("pending"))).toBe("ignore");
+  });
+  it("reconoce un pago archivado y deja seguir solo a los que no están en el registro", async () => {
+    await expect(getResetPaymentReplay(async () => ({ data: true, error: null })))
+      .resolves.toEqual({ success: true, already_processed: true });
+    await expect(getResetPaymentReplay(async () => ({ data: false, error: null }))).resolves.toBeNull();
+  });
+
+  it("no trata una falla al consultar el registro como un pago nuevo", async () => {
+    await expect(getResetPaymentReplay(async () => ({ data: null, error: { message: "no disponible" } })))
+      .rejects.toThrow("no disponible");
+    await expect(getResetPaymentReplay(async () => ({ data: null, error: null }))).rejects.toThrow("inválida");
+  });
+
   it("preserva producto y variante de la orden persistida", () => {
     expect(normalizeOrderItems([{
       product_id: "11111111-1111-4111-8111-111111111111",

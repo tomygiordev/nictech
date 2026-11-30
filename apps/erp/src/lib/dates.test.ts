@@ -52,3 +52,15 @@ describe("fechas de Argentina", () => {
     expect(() => toDateTimeInputAR(new Date("invalid"))).toThrow(RangeError);
   });
 });
+
+import { formatWorkshopDuration, isRepairOverdue } from "./dates";
+describe("duración y vencimiento en taller", () => {
+  it("usa la entrega como límite y desglosa días y horas", () => {
+    expect(formatWorkshopDuration("2026-01-01T00:00:00Z", "2026-01-03T04:30:00Z")).toBe("2 d 4 h");
+  });
+  it("considera atrasada solo una orden sin entregar con fecha vencida", () => {
+    const now = new Date("2026-01-03T00:00:00Z");
+    expect(isRepairOverdue({ due_at: "2026-01-02T00:00:00Z", delivery_id: null }, now)).toBe(true);
+    expect(isRepairOverdue({ due_at: "2026-01-02T00:00:00Z", delivery_id: "entrega" }, now)).toBe(false);
+  });
+});

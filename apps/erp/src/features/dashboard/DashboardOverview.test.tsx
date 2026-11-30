@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ErpAuthContext } from "../../auth/ErpAuthContext";
 import type { DashboardMetrics } from "./dashboardApi";
 import { DashboardOverview } from "./DashboardOverview";
+import { NavigationVisibilityContext } from "../system/navigation";
+import type { ErpModuleId } from "@nictech/domain";
 
 const { rpcMock, fromMock, orderMock, limitMock, chartDataMock, signals, withSignal } = vi.hoisted(() => {
   const signals: AbortSignal[] = [];
@@ -52,7 +54,10 @@ const metrics: DashboardMetrics = {
   active_repairs_count: 17,
 };
 
-const renderDashboard = (branchIds: string[] = ["branch-1", "branch-2"]) => {
+const renderDashboard = (
+  branchIds: string[] = ["branch-1", "branch-2"],
+  visibleModules?: readonly ErpModuleId[],
+) => {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
   return render(
@@ -81,7 +86,11 @@ const renderDashboard = (branchIds: string[] = ["branch-1", "branch-2"]) => {
           hasPermission: (permission: string) => ["dashboard.view", "stock.view", "cash.view"].includes(permission),
         }}
       >
-        <DashboardOverview onSelectModule={vi.fn()} />
+        {visibleModules ? (
+          <NavigationVisibilityContext.Provider value={visibleModules}>
+            <DashboardOverview onSelectModule={vi.fn()} />
+          </NavigationVisibilityContext.Provider>
+        ) : <DashboardOverview onSelectModule={vi.fn()} />}
       </ErpAuthContext.Provider>
     </QueryClientProvider>,
   );
@@ -99,6 +108,23 @@ describe("DashboardOverview", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it("explica accesos ocultos o sin permiso en las acciones rápidas", async () => {
+    renderDashboard(["branch-1"], ["dashboard", "cash", "pos"]);
+    const actions = await screen.findByRole("region", { name: "Acciones Rápidas" });
+    const cash = within(actions).getByRole("button", { name: "Control de Caja" });
+    expect(cash).toBeEnabled();
+    for (const name of ["Nuevo Ingreso Taller", "Agregar Producto", "Presupuestos", "Auditoría"]) {
+      const button = within(actions).getByRole("button", { name });
+      expect(button).toBeDisabled();
+      expect(button).toHaveAttribute("title", "Este módulo está oculto en el perfil de navegación.");
+    }
+    expect(within(actions).getByRole("button", { name: "Nueva Venta" })).toHaveAttribute(
+      "title", "Necesitás el permiso sales.create.",
+    );
+    const stock = within(screen.getByRole("region", { name: "Stock bajo" }));
+    expect(stock.getByRole("button", { name: /Ver Stock/ })).toBeDisabled();
   });
 
   it("cancela las dos consultas cuando se desmonta el Centro operativo", () => {

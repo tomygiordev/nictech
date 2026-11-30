@@ -53,10 +53,10 @@ describe("Entrega formal de equipo", () => {
     const termsInput = form.getByLabelText(/^Términos de la póliza/);
 
     expect(daysSelect).toHaveValue("90");
-    expect(termsInput).toHaveValue("Garantía de 90 días sobre mano de obra y repuestos instalados en NicTech.");
+    expect(termsInput).toHaveValue("Garantía de 90 días sobre mano de obra y repuestos instalados en Nictech.");
 
     await user.selectOptions(daysSelect, "30");
-    expect(termsInput).toHaveValue("Garantía de 30 días sobre mano de obra y repuestos instalados en NicTech.");
+    expect(termsInput).toHaveValue("Garantía de 30 días sobre mano de obra y repuestos instalados en Nictech.");
     expect(form.queryByRole("status")).not.toBeInTheDocument();
 
     await user.clear(termsInput);
@@ -99,7 +99,7 @@ describe("Entrega formal de equipo", () => {
       "Carlos Gómez",
       "",
       30,
-      "Garantía de 30 días sobre mano de obra y repuestos instalados en NicTech.",
+      "Garantía de 30 días sobre mano de obra y repuestos instalados en Nictech.",
     );
     expect(onDelivered).toHaveBeenCalledWith("Carlos Gómez", 30);
   });

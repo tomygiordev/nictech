@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Helmet } from 'react-helmet-async';
 import { Search, Loader2, AlertCircle, Smartphone, Calendar, FileText } from 'lucide-react';
 import { Layout } from '@/components/layout/Layout';
@@ -35,7 +35,8 @@ interface RepairLog {
 const SEARCH_COOLDOWN_MS = 3000; // 3 seconds between searches
 
 const Seguimiento = () => {
-  const [searchValue, setSearchValue] = useState('');
+  const initialCode = useRef(new URLSearchParams(window.location.search).get('codigo') ?? '');
+  const [searchValue, setSearchValue] = useState(initialCode.current);
   const [repairs, setRepairs] = useState<Repair[]>([]);
   const [selectedRepair, setSelectedRepair] = useState<Repair | null>(null);
   const [logs, setLogs] = useState<RepairLog[]>([]);
@@ -110,6 +111,13 @@ const Seguimiento = () => {
     setLoading(false);
   };
 
+  const autoSearched = useRef(false);
+  useEffect(() => {
+    if (!initialCode.current || autoSearched.current) return;
+    autoSearched.current = true;
+    void handleSearch({ preventDefault: () => undefined } as React.FormEvent);
+  });
+
   const selectRepair = (repair: Repair) => {
     setSelectedRepair(repair);
     // Los logs ya vienen integrados en el objeto repair gracias al nuevo RPC seguro
@@ -124,7 +132,10 @@ const Seguimiento = () => {
     <>
       <Helmet>
         <title>Seguimiento de Reparación - Nictech</title>
-        <meta name="description" content="Consulta el estado de tu reparación en tiempo real. Ingresa tu DNI o código de seguimiento." />
+        <meta
+          name="description"
+          content="Consulta el estado de tu reparación en tiempo real. Ingresa tu DNI o código de seguimiento."
+        />
       </Helmet>
       <Layout>
         {/* Header */}
@@ -134,9 +145,7 @@ const Seguimiento = () => {
               <span className="inline-block px-4 py-1.5 rounded-full bg-primary/10 text-primary text-sm font-medium mb-4">
                 Seguimiento
               </span>
-              <h1 className="text-3xl lg:text-4xl font-bold text-foreground mb-4">
-                Consulta tu Reparación
-              </h1>
+              <h1 className="text-3xl lg:text-4xl font-bold text-foreground mb-4">Consulta tu Reparación</h1>
               <p className="text-muted-foreground text-lg mb-8">
                 Ingresa tu código de reparación para ver el estado actual de tu dispositivo
               </p>
@@ -153,12 +162,13 @@ const Seguimiento = () => {
                     className="pl-12 h-12 rounded-xl"
                   />
                 </div>
-                <Button type="submit" size="lg" disabled={loading} className="h-12 rounded-xl px-6 font-medium">
-                  {loading ? (
-                    <Loader2 className="h-5 w-5 animate-spin" />
-                  ) : (
-                    'Buscar'
-                  )}
+                <Button
+                  type="submit"
+                  size="lg"
+                  disabled={loading}
+                  className="h-12 rounded-xl px-6 font-medium"
+                >
+                  {loading ? <Loader2 className="h-5 w-5 animate-spin" /> : "Buscar"}
                 </Button>
               </form>
             </div>
@@ -194,7 +204,11 @@ const Seguimiento = () => {
                     <div
                       key={item.id}
                       onClick={() => selectRepair(item)}
-                      className="bg-card p-6 rounded-xl border border-border cursor-pointer hover:border-primary/50 transition-colors shadow-sm hover:shadow-md flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 group"
+                      className={
+                        'bg-card p-6 rounded-xl border border-border cursor-pointer hover:border-primary/50 ' +
+                        'transition-colors shadow-sm hover:shadow-md flex flex-col sm:flex-row ' +
+                        'justify-between items-start sm:items-center gap-4 group'
+                      }
                     >
                       <div>
                         <div className="flex items-center gap-2 mb-2">
@@ -202,21 +216,24 @@ const Seguimiento = () => {
                             {item.tracking_code}
                           </span>
                           <span className="text-xs text-muted-foreground">
-                            {new Date(item.created_at).toLocaleDateString('es-AR')}
+                            {new Date(item.created_at).toLocaleDateString("es-AR")}
                           </span>
                         </div>
                         <h3 className="font-semibold text-lg group-hover:text-primary transition-colors">
                           {item.device_brand} {item.device_model}
                         </h3>
                         <p className="text-sm text-muted-foreground">
-                          {item.problem_description || 'Sin descripción'}
+                          {item.problem_description || "Sin descripción"}
                         </p>
                       </div>
                       <div className="flex items-center gap-4 w-full sm:w-auto mt-2 sm:mt-0">
-                        <span className={`px-3 py-1 rounded-full text-xs font-medium whitespace-nowrap ${item.status === 'Finalizado'
-                          ? 'bg-success/10 text-success'
-                          : 'bg-primary/10 text-primary'
-                          }`}>
+                        <span
+                          className={`px-3 py-1 rounded-full text-xs font-medium whitespace-nowrap ${
+                            item.status === "Finalizado"
+                              ? "bg-success/10 text-success"
+                              : "bg-primary/10 text-primary"
+                          }`}
+                        >
                           {item.status}
                         </span>
                         <Button variant="ghost" size="sm" className="hidden sm:flex">
@@ -247,13 +264,19 @@ const Seguimiento = () => {
                       <h2 className="text-2xl font-bold text-primary">{selectedRepair.tracking_code}</h2>
                     </div>
                     <div className="flex items-center gap-2">
-                      <span className="px-3 py-1 rounded-full bg-secondary/50 text-secondary-foreground text-sm font-medium border border-border">
-                        {selectedRepair.locality || 'Urdinarrain'}
+                      <span className={
+                        'px-3 py-1 rounded-full bg-secondary/50 text-secondary-foreground ' +
+                        'text-sm font-medium border border-border'
+                      }>
+                        {selectedRepair.locality || "Urdinarrain"}
                       </span>
-                      <span className={`px-4 py-2 rounded-full text-sm font-medium ${selectedRepair.status === 'Finalizado'
-                        ? 'bg-success/10 text-success'
-                        : 'bg-primary/10 text-primary'
-                        }`}>
+                      <span
+                        className={`px-4 py-2 rounded-full text-sm font-medium ${
+                          selectedRepair.status === "Finalizado"
+                            ? "bg-success/10 text-success"
+                            : "bg-primary/10 text-primary"
+                        }`}
+                      >
                         {selectedRepair.status}
                       </span>
                     </div>
@@ -274,10 +297,10 @@ const Seguimiento = () => {
                       <div>
                         <p className="text-sm text-muted-foreground">Fecha de ingreso</p>
                         <p className="font-medium text-foreground">
-                          {new Date(selectedRepair.created_at).toLocaleDateString('es-AR', {
-                            day: '2-digit',
-                            month: 'long',
-                            year: 'numeric',
+                          {new Date(selectedRepair.created_at).toLocaleDateString("es-AR", {
+                            day: "2-digit",
+                            month: "long",
+                            year: "numeric",
                           })}
                         </p>
                       </div>
@@ -286,14 +309,16 @@ const Seguimiento = () => {
                       <FileText className="h-5 w-5 text-primary mt-0.5" />
                       <div>
                         <p className="text-sm text-muted-foreground">Cliente</p>
-                        <p className="font-medium text-foreground">{selectedRepair.client_name || 'N/A'}</p>
+                        <p className="font-medium text-foreground">{selectedRepair.client_name || "N/A"}</p>
                       </div>
                     </div>
                   </div>
 
                   {selectedRepair.problem_description && (
                     <div className="mt-6 p-4 rounded-xl bg-orange-500/10 border border-orange-500/20">
-                      <p className="text-sm text-orange-700 dark:text-orange-400 mb-1 font-medium">Problema Reportado</p>
+                      <p className="text-sm text-orange-700 dark:text-orange-400 mb-1 font-medium">
+                        Problema Reportado
+                      </p>
                       <p className="text-foreground">{selectedRepair.problem_description}</p>
                     </div>
                   )}
@@ -320,7 +345,6 @@ const Seguimiento = () => {
                 </div>
               </div>
             ) : null}
-
           </div>
         </section>
       </Layout>

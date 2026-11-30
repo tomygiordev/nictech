@@ -19,6 +19,7 @@ import {
   StatusPill,
   FeedbackAlert,
   KpiCard,
+  ConfirmDialog,
 } from "../../components/erp/WorkspaceUi";
 import { type ErpModuleId } from "@nictech/domain";
 import { useErpAuth } from "../../auth/ErpAuthContext";
@@ -35,12 +36,14 @@ import {
   getActiveBarcode,
 } from "./schemas";
 import { getCatalogKpis, type CatalogFilters, type CatalogKpis } from "./catalogKpisApi";
+import { CatalogTypesManagement } from "./CatalogTypesManagement";
 import { CatalogSheetModal } from "./CatalogSheetModal";
 import { StockIntakeModal } from "./StockIntakeModal";
 
 export interface CatalogWorkspaceProps {
   activeModuleId?: "catalog" | "pricing";
   onSelectModule?: (id: ErpModuleId) => void;
+  onRegisterPurchase?: () => void;
 }
 
 const PAGE_SIZE = 25;
@@ -64,6 +67,7 @@ function isCatalogSchemaMissing(error: unknown) {
 export const CatalogWorkspace: React.FC<CatalogWorkspaceProps> = ({
   activeModuleId = "catalog",
   onSelectModule,
+  onRegisterPurchase,
 }) => {
   const { hasPermission } = useErpAuth();
   const canManage = hasPermission("catalog.manage");
@@ -82,6 +86,15 @@ export const CatalogWorkspace: React.FC<CatalogWorkspaceProps> = ({
   const [kpis, setKpis] = useState<CatalogKpis | null>(null);
   const [kpisError, setKpisError] = useState<string | null>(null);
   const [refreshVersion, setRefreshVersion] = useState(0);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [activeRequest, setActiveRequest] = useState<{ ids: string[]; active: boolean } | null>(
+    null,
+  );
+  const [activeSalesFlags, setActiveSalesFlags] = useState<Record<string, boolean>>({});
+  const [activeResults, setActiveResults] = useState<
+    Array<{ name: string; success: boolean; message: string }>
+  >([]);
+  const [updatingActive, setUpdatingActive] = useState(false);
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedSearch(search), 300);
@@ -105,6 +118,8 @@ export const CatalogWorkspace: React.FC<CatalogWorkspaceProps> = ({
     setPage(0);
   };
 
+  useEffect(() => { setSelectedIds([]); }, [filters, page]);
+
   // Master reference data
   const [categories, setCategories] = useState<MasterCategory[]>([]);
   const [brands, setBrands] = useState<MasterBrand[]>([]);
@@ -114,6 +129,7 @@ export const CatalogWorkspace: React.FC<CatalogWorkspaceProps> = ({
   const [loadingMasters, setLoadingMasters] = useState<boolean>(false);
 
   // Modals & Feedback
+  const [isTypesOpen, setIsTypesOpen] = useState(false);
   const [isCreateOpen, setIsCreateOpen] = useState<boolean>(false);
   const [editingProduct, setEditingProduct] = useState<DbCatalogProduct | null>(null);
   const [stockIntakeTarget, setStockIntakeTarget] = useState<{
@@ -162,18 +178,36 @@ export const CatalogWorkspace: React.FC<CatalogWorkspaceProps> = ({
     setLegacyDatabase(false);
 
     const fetchProducts = async () => {
-      const loadProducts = (legacy: boolean) => {
-        const sheetFields = legacy ? "" : "sheet_template, web_status, tags, condition, capacity, media_initialized, sheet_fields_initialized,";
+      const loadProducts = (legacy: boolean, identifierIds: string[]) => {
+        const sheetFields = legacy
+          ? ""
+          : [
+              "sheet_template",
+              "web_status",
+              "tags",
+              "condition",
+              "capacity",
+              "media_initialized",
+              "sheet_fields_initialized",
+              "supplier_code",
+              "secondary_code",
+              "preferred_supplier_id",
+              "type_attributes",
+            ].join(", ") + ",";
         const variantFields = legacy ? "" : "color_id, final_price_ars,";
         let query = supabase.from("products").select<string, DbCatalogProduct>(
           `id, internal_code, internal_name, public_name, public_description, internal_description, base_sale_price,
           ${sheetFields}
           tax_rate_percent, is_active, item_kind, inventory_tracking, created_at, updated_at,
-          category_id, brand_id, model_id,
+          category_id, brand_id, model_id, product_type_id,
           product_categories:product_categories!products_category_id_fkey(name),
           brands:brands!products_brand_id_fkey(name),
           product_models:product_models!products_model_id_fkey(name),
-          product_variants(id, code, name, ${variantFields} price_delta, is_active, product_identifiers(id, kind, value, is_primary, is_active)),
+          product_identifiers(id, kind, value, variant_id, is_primary, is_active),
+          product_variants(
+            id, code, name, ${variantFields} price_delta, is_active,
+            product_identifiers(id, kind, value, is_primary, is_active)
+          ),
           stock_balances(quantity_on_hand, quantity_reserved, variant_id, location_id)`,
           { count: "exact" },
         );
@@ -181,17 +215,25 @@ export const CatalogWorkspace: React.FC<CatalogWorkspaceProps> = ({
         if (filters.target_category_id) query = query.eq("category_id", filters.target_category_id);
         if (filters.search_text) {
           const term = filters.search_text;
-          query = query.or(`internal_name.ilike.%${term}%,internal_code.ilike.%${term}%`);
+          const identifiers = identifierIds.length ? `,id.in.(${identifierIds.join(",")})` : "";
+          const extra = legacy ? "" : `,supplier_code.ilike.%${term}%,secondary_code.ilike.%${term}%`;
+          query = query.or(`internal_name.ilike.%${term}%,internal_code.ilike.%${term}%${extra}${identifiers}`);
         }
         return query.order("created_at", { ascending: false })
           .range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1);
       };
 
       try {
-        let result = await loadProducts(false);
+        let identifierIds: string[] = [];
+        if (filters.search_text) {
+          const identifiers = await supabase.rpc("search_catalog_identifier_products", { p_search: filters.search_text });
+          if (identifiers.error && !isCatalogSchemaMissing(identifiers.error)) throw identifiers.error;
+          if (Array.isArray(identifiers.data)) identifierIds = identifiers.data.map((item) => item.product_id);
+        }
+        let result = await loadProducts(false, identifierIds);
         if (!active) return;
         const missingSheet = isCatalogSchemaMissing(result.error);
-        if (missingSheet) result = await loadProducts(true);
+        if (missingSheet) result = await loadProducts(true, identifierIds);
         if (!active) return;
         if (result.error) throw result.error;
         setLegacyDatabase(missingSheet);
@@ -226,6 +268,50 @@ export const CatalogWorkspace: React.FC<CatalogWorkspaceProps> = ({
     );
     return () => { active = false; };
   }, [filters, refreshVersion]);
+
+  useEffect(() => {
+    if (!activeRequest || activeRequest.ids.length === 0) {
+      setActiveSalesFlags({});
+      return;
+    }
+    let alive = true;
+    void Promise.all(
+      activeRequest.ids.map(async (id) => {
+        const res = await supabase.rpc("product_has_sales", { product_id: id });
+        return [id, !res.error && res.data === true] as const;
+      }),
+    )
+      .then((entries) => {
+        if (alive) setActiveSalesFlags(Object.fromEntries(entries));
+      })
+      .catch(() => {
+        if (alive) setActiveSalesFlags({});
+      });
+    return () => {
+      alive = false;
+    };
+  }, [activeRequest]);
+
+  const updateActive = async () => {
+    if (!activeRequest || updatingActive) return;
+    setUpdatingActive(true);
+    const request = activeRequest;
+    try {
+      const result = await supabase.rpc("set_products_active", {
+        product_ids: request.ids, active: request.active,
+        operation_reason: request.active ? "Activación desde catálogo" : "Desactivación desde catálogo",
+      });
+      if (result.error) throw result.error;
+      setActiveResults((result.data ?? []).map((item) => ({
+        name: products.find((product) => product.id === item.product_id)?.internal_name ?? item.product_id,
+        success: item.success, message: item.message,
+      })));
+      setSelectedIds([]);
+      refreshCatalog();
+    } catch (err) {
+      setFeedback({ type: "error", message: toUserMessage(err, "No se pudieron actualizar los productos.") });
+    } finally { setUpdatingActive(false); setActiveRequest(null); }
+  };
 
   // Server-master based pills
   const categoryPills = useMemo(() => {
@@ -369,6 +455,9 @@ export const CatalogWorkspace: React.FC<CatalogWorkspaceProps> = ({
               />
             </div>
 
+            {canManage && <button type="button" className="btn-secondary" onClick={() => setIsTypesOpen(true)}>
+              Tipos, categorías y marcas
+            </button>}
             {canManage && (
               <button type="button" className="btn-primary" onClick={() => setIsCreateOpen(true)}>
                 <Plus size={16} /> Nuevo Producto
@@ -382,6 +471,21 @@ export const CatalogWorkspace: React.FC<CatalogWorkspaceProps> = ({
           Ver inactivos
         </label>
 
+        {canManage && selectedIds.length > 0 && (
+          <div className="erp-form-row">
+            <button type="button" className="btn-secondary" onClick={() => setActiveRequest({ ids: selectedIds, active: true })}>
+              Activar ({selectedIds.length})
+            </button>
+            <button type="button" className="btn-secondary" onClick={() => setActiveRequest({ ids: selectedIds, active: false })}>
+              Desactivar ({selectedIds.length})
+            </button>
+          </div>
+        )}
+        {activeResults.length > 0 && <div role="status"><strong>Resultado de actualización</strong>
+          <ul>{activeResults.map((item, index) => <li key={`${item.name}-${index}`}>
+            {item.name}: {item.success ? "Correcto" : "Falló"} · {item.message}
+          </li>)}</ul>
+        </div>}
         {/* Filter Pills */}
         <div className="horizontal-scroll-pills" style={{ marginBottom: "16px" }}>
           {categoryPills.map((cat) => (
@@ -421,6 +525,9 @@ export const CatalogWorkspace: React.FC<CatalogWorkspaceProps> = ({
             <table className={`flow-table flow-table--catalog${hasActions ? " flow-table--actions" : ""}`}>
               <thead>
                 <tr>
+                  {canManage && <th><input type="checkbox" aria-label="Seleccionar todos los visibles"
+                    checked={products.length > 0 && products.every((item) => selectedIds.includes(item.id))}
+                    onChange={(event) => setSelectedIds(event.target.checked ? products.map((item) => item.id) : [])} /></th>}
                   <th>Código</th>
                   <th>Artículo / Modelo</th>
                   <th>Variantes y stock</th>
@@ -442,6 +549,9 @@ export const CatalogWorkspace: React.FC<CatalogWorkspaceProps> = ({
 
                   return (
                     <tr key={item.id}>
+                      {canManage && <td><input type="checkbox" aria-label={`Seleccionar ${item.internal_name}`}
+                        checked={selectedIds.includes(item.id)} onChange={(event) => setSelectedIds((current) => event.target.checked
+                          ? [...current, item.id] : current.filter((id) => id !== item.id))} /></td>}
                       <td>
                         <span className="type-badge blue catalog-code" style={{ fontFamily: "monospace", fontSize: "11px" }}>
                           {item.internal_code}
@@ -543,6 +653,10 @@ export const CatalogWorkspace: React.FC<CatalogWorkspaceProps> = ({
                       {hasActions && (
                         <td className="catalog-actions">
                           <div className="catalog-row-actions">
+                            {canManage && <button type="button" className="pag-btn"
+                              onClick={() => setActiveRequest({ ids: [item.id], active: !item.is_active })}>
+                              {item.is_active ? "Desactivar" : "Activar"}
+                            </button>}
                             {canManage && (
                               <button type="button" className="pag-btn" onClick={() => setEditingProduct(item)} title="Abrir ficha">
                                 <FileText size={11} /> Ficha
@@ -607,9 +721,37 @@ export const CatalogWorkspace: React.FC<CatalogWorkspaceProps> = ({
         </div>
       </div>
 
+      <ConfirmDialog
+        isOpen={Boolean(activeRequest)}
+        title="Confirmar cambio de estado"
+        message={(activeRequest?.ids ?? [])
+          .map((id) => {
+            const item = products.find((product) => product.id === id);
+            const hasStock = Boolean(
+              item?.stock_balances?.some((balance) => Number(balance.quantity_on_hand) !== 0),
+            );
+            const hasSales = Boolean(activeSalesFlags[id]);
+            const flags = [
+              ...(hasStock ? ["tiene stock"] : []),
+              ...(hasSales ? ["tiene ventas"] : []),
+            ];
+            const suffix = flags.length ? ` (${flags.join(" y ")})` : "";
+            const fromLabel = item?.is_active ? "Activo" : "Inactivo";
+            const toLabel = activeRequest?.active ? "Activo" : "Inactivo";
+            return `${item?.internal_name ?? id}: ${fromLabel} → ${toLabel}${suffix}`;
+          })
+          .join("; ")}
+        variant="warning"
+        isPending={updatingActive}
+        onConfirm={() => void updateActive()}
+        onCancel={() => setActiveRequest(null)}
+      />
+      {canManage && isTypesOpen && <CatalogTypesManagement isOpen onClose={() => setIsTypesOpen(false)}
+        categories={categories} brands={brands} models={models} onChanged={() => { void fetchMasterData(); refreshCatalog(); }} />}
       {canManage && (isCreateOpen || editingProduct) && (
         <CatalogSheetModal isOpen onClose={() => { setIsCreateOpen(false); setEditingProduct(null); }}
           product={editingProduct} categories={categories} brands={brands} models={models} locations={locations}
+          onMastersChanged={() => { void fetchMasterData(); }}
           onSuccess={(message) => { setFeedback({ type: "success", message }); refreshCatalog(); }} />
       )}
 
@@ -621,6 +763,7 @@ export const CatalogWorkspace: React.FC<CatalogWorkspaceProps> = ({
           product={stockIntakeTarget.product}
           initialVariantId={stockIntakeTarget.variantId}
           locations={locations}
+          onRegisterPurchase={onRegisterPurchase ? () => { setStockIntakeTarget(null); onRegisterPurchase(); } : undefined}
           onSuccess={(msg) => {
             setFeedback({ type: "success", message: msg });
             refreshCatalog();

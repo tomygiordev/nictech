@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { aggregateCartItems, encodeMercadoPagoItemId, validateCatalogItems, checkoutPriceKey, checkoutTotal, requireCheckoutPrice, buildOrderItems, buildMercadoPagoItems } from "./domain";
+import {
+  aggregateCartItems, buildMercadoPagoItems, buildOrderItems, checkoutPriceKey, checkoutTotal, confirmedPreferenceExpiry,
+  encodeMercadoPagoItemId, isDefinitivePreferenceRejection, preferenceRequestedUntil, preferenceValidity,
+  requireCheckoutPrice, validateCatalogItems,
+} from "./domain";
 
 const PRODUCT_ID = "11111111-1111-4111-8111-111111111111";
 const OTHER_PRODUCT_ID = "22222222-2222-4222-8222-222222222222";
@@ -17,23 +21,11 @@ describe("Mercado Pago checkout domain", () => {
     ]);
   });
 
-  it("valida el stock acumulado y que la variante pertenezca al producto", () => {
-    const requested = aggregateCartItems([
-      { id: PRODUCT_ID, variant_id: VARIANT_ID, quantity: 2 },
-      { id: PRODUCT_ID, variant_id: VARIANT_ID, quantity: 2 },
-    ]);
-
-    expect(() => validateCatalogItems(
-      requested,
-      [{ id: PRODUCT_ID, name: "Teléfono", stock: 20, image_url: null }],
-      [{ id: VARIANT_ID, product_id: PRODUCT_ID, color: "Azul", stock: 3, image_url: null }],
-      new Map(),
-    )).toThrow("Stock insuficiente");
-
+  it("verifica que la variante pertenezca al producto", () => {
     expect(() => validateCatalogItems(
       [{ product_id: PRODUCT_ID, variant_id: VARIANT_ID, quantity: 1 }],
-      [{ id: PRODUCT_ID, name: "Teléfono", stock: 20, image_url: null }],
-      [{ id: VARIANT_ID, product_id: OTHER_PRODUCT_ID, color: "Azul", stock: 3, image_url: null }],
+      [{ id: PRODUCT_ID, name: "Teléfono", image_url: null }],
+      [{ id: VARIANT_ID, product_id: OTHER_PRODUCT_ID, color: "Azul", image_url: null }],
       new Map(),
     )).toThrow("variante seleccionada");
   });
@@ -44,8 +36,8 @@ describe("Mercado Pago checkout domain", () => {
 
   it("usa el precio de la variante y falla cerrado ante precios inválidos", () => {
     const requested = [{ product_id: PRODUCT_ID, variant_id: VARIANT_ID, quantity: 2 }];
-    const products = [{ id: PRODUCT_ID, name: "Teléfono", stock: 10, image_url: null }];
-    const variants = [{ id: VARIANT_ID, product_id: PRODUCT_ID, color: "Azul", stock: 10, image_url: null }];
+    const products = [{ id: PRODUCT_ID, name: "Teléfono", image_url: null }];
+    const variants = [{ id: VARIANT_ID, product_id: PRODUCT_ID, color: "Azul", image_url: null }];
     const items = validateCatalogItems(requested, products, variants, new Map([[checkoutPriceKey(PRODUCT_ID, VARIANT_ID), 3499.99]]));
     expect(items[0].unit_price).toBe(3499.99);
     expect(checkoutTotal(items)).toBe(6999.98);
@@ -53,6 +45,34 @@ describe("Mercado Pago checkout domain", () => {
     expect(buildMercadoPagoItems(items)[0].unit_price).toBe(3499.99);
     expect(() => validateCatalogItems(requested, products, variants, new Map())).toThrow("precio vigente");
     expect(() => requireCheckoutPrice(100.001)).toThrow("dos decimales");
+  });
+
+  it("fija 24 horas para el enlace y el pago offline sin cambiar la ventana en un reintento", () => {
+    const now = Date.parse("2026-11-30T12:00:00Z");
+    const until = preferenceRequestedUntil(now);
+    expect(preferenceValidity(until)).toEqual({
+      expires: true,
+      expiration_date_from: "2026-11-30T12:00:00.000Z",
+      expiration_date_to: "2026-12-01T12:00:00.000Z",
+      date_of_expiration: "2026-12-01T12:00:00.000Z",
+    });
+  });
+
+  it("no trata una preferencia sin expiración confirmada como vencida", () => {
+    const until = "2026-12-01T12:00:00.000Z";
+    expect(confirmedPreferenceExpiry({ expires: false, expiration_date_to: until }, until)).toBeNull();
+    expect(confirmedPreferenceExpiry({}, until)).toBeNull();
+    expect(confirmedPreferenceExpiry({
+      expires: true, expiration_date_to: until, date_of_expiration: "2026-12-02T12:00:00.000Z",
+    }, until)).toBe("2026-12-02T12:00:00.000Z");
+  });
+
+  it("no cancela el pedido si la respuesta de creación es ambigua o transitoria", () => {
+    expect(isDefinitivePreferenceRejection(400)).toBe(true);
+    expect(isDefinitivePreferenceRejection(422)).toBe(true);
+    expect(isDefinitivePreferenceRejection(409)).toBe(false);
+    expect(isDefinitivePreferenceRejection(429)).toBe(false);
+    expect(isDefinitivePreferenceRejection(500)).toBe(false);
   });
 
   it("genera un identificador que preserva producto y variante", () => {

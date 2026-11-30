@@ -76,3 +76,23 @@ export function toDateTimeInputAR(d: Date = new Date()): string {
   const get = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value ?? "";
   return `${get("year")}-${get("month")}-${get("day")}T${get("hour")}:${get("minute")}`;
 }
+
+export function formatWorkshopDuration(openedAt: string, deliveredAt?: string | null, now = new Date()): string {
+  const start = Date.parse(openedAt);
+  const end = deliveredAt ? Date.parse(deliveredAt) : now.getTime();
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return "—";
+  const hours = Math.max(0, Math.floor((end - start) / 3600000));
+  const days = Math.floor(hours / 24);
+  return days ? `${days} d${hours % 24 ? ` ${hours % 24} h` : ""}` : `${hours} h`;
+}
+export function isRepairOverdue(
+  repair: { due_at?: string | null; delivery_id: string | null; delivered_at?: string | null },
+  now = new Date(),
+): boolean {
+  return (
+    !repair.delivery_id &&
+    !repair.delivered_at &&
+    !!repair.due_at &&
+    Date.parse(repair.due_at) < now.getTime()
+  );
+}

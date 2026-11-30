@@ -41,6 +41,8 @@ import {
   Layers,
   Link2,
   ShieldCheck,
+  Globe,
+  PackageCheck,
 } from "lucide-react";
 import { ErpAccessGate } from "./auth/ErpAccessGate";
 import { useErpAuth } from "./auth/ErpAuthContext";
@@ -60,6 +62,10 @@ const PosWorkspace = React.lazy(async () => {
   const module = await import("./features/pos/PosWorkspace");
   return { default: module.PosWorkspace };
 });
+const SalesWorkspace = React.lazy(async () => {
+  const module = await import("./features/sales/SalesWorkspace");
+  return { default: module.SalesWorkspace };
+});
 const CashWorkspace = React.lazy(async () => {
   const module = await import("./features/cash/CashWorkspace");
   return { default: module.CashWorkspace };
@@ -67,6 +73,18 @@ const CashWorkspace = React.lazy(async () => {
 const OnlineOrdersWorkspace = React.lazy(async () => {
   const module = await import("./features/onlineorders/OnlineOrdersWorkspace");
   return { default: module.OnlineOrdersWorkspace };
+});
+const WebCatalogWorkspace = React.lazy(async () => {
+  const module = await import("./features/web/WebCatalogWorkspace");
+  return { default: module.WebCatalogWorkspace };
+});
+const WebPricingWorkspace = React.lazy(async () => {
+  const module = await import("./features/web/WebPricingWorkspace");
+  return { default: module.WebPricingWorkspace };
+});
+const WebStockWorkspace = React.lazy(async () => {
+  const module = await import("./features/web/WebStockWorkspace");
+  return { default: module.WebStockWorkspace };
 });
 const CatalogWorkspace = React.lazy(async () => {
   const module = await import("./features/catalog/CatalogWorkspace");
@@ -112,6 +130,10 @@ const AccountingWorkspace = React.lazy(async () => {
   const module = await import("./features/finance/AccountingWorkspace");
   return { default: module.AccountingWorkspace };
 });
+const ReportsWorkspace = React.lazy(async () => {
+  const module = await import("./features/reports/ReportsWorkspace");
+  return { default: module.ReportsWorkspace };
+});
 const DocumentsWorkspace = React.lazy(async () => {
   const module = await import("./features/documents/DocumentsWorkspace");
   return { default: module.DocumentsWorkspace };
@@ -135,6 +157,7 @@ const AuditWorkspace = React.lazy(async () => {
 
 const AREA_LABELS: Record<ErpArea, string> = {
   operaciones: "Operación & Gestión",
+  web: "Página web",
   inventario: "Stock & Almacén",
   comercial: "Compras & Clientes",
   taller: "Servicio Técnico",
@@ -145,6 +168,7 @@ const AREA_LABELS: Record<ErpArea, string> = {
 
 const AREA_ICONS: Record<ErpArea, LucideIcon> = {
   operaciones: LayoutDashboard,
+  web: Globe,
   inventario: Boxes,
   comercial: ShoppingCart,
   taller: Wrench,
@@ -156,10 +180,16 @@ const AREA_ICONS: Record<ErpArea, LucideIcon> = {
 const WORKSPACE_CUSTOM_ICONS: Record<ErpWorkspaceId, LucideIcon> = {
   dashboard: LayoutDashboard,
   pos: Store,
+  sales: Receipt,
   cash: CircleDollarSign,
   "online-orders": ShoppingBag,
+  "web-catalog": Globe,
+  "web-pricing": CircleDollarSign,
+  "web-stock": PackageCheck,
   catalog: Tag,
+  pricing: CircleDollarSign,
   stock: Warehouse,
+  "stock-counts": Boxes,
   purchases: Truck,
   customers: Users,
   quotes: Receipt,
@@ -236,7 +266,7 @@ export const App = () => {
     return getErpWorkspaceByModuleId(activeModuleId) ?? ERP_WORKSPACES[0];
   }, [activeModuleId]);
 
-  const operatorName = session?.user.user_metadata?.full_name || "Operador NicTech";
+  const operatorName = session?.user.user_metadata?.full_name || "Operador Nictech";
   const userInitials = useMemo(() => getInitials(operatorName, "NT"), [operatorName]);
   const branchScopeLabel = branchIds.length === 0
     ? "Sin sucursal asignada"
@@ -598,7 +628,13 @@ export const App = () => {
 
         {/* Module Content */}
         <main id="erp-main-content" className="workspace-content" tabIndex={-1}>
-          {!isSigningOut && <ModuleContent moduleId={activeModuleId} onSelectModule={selectModule} />}
+          {!isSigningOut && (
+            <ModuleContent
+              moduleId={activeModuleId}
+              onSelectModule={selectModule}
+              canRegisterPurchase={canOpenModule("purchases") && hasPermission("purchases.manage")}
+            />
+          )}
         </main>
       </div>
     </div>
@@ -609,7 +645,10 @@ export const App = () => {
 const ModuleContent: React.FC<{
   moduleId: ErpModuleId;
   onSelectModule: (id: ErpModuleId) => void;
-}> = ({ moduleId, onSelectModule }) => {
+  canRegisterPurchase: boolean;
+}> = ({ moduleId, onSelectModule, canRegisterPurchase }) => {
+  const [quoteRepairId, setQuoteRepairId] = useState<string | null>(null);
+  const [openDirectPurchase, setOpenDirectPurchase] = useState(false);
   const activeModule = getErpModuleById(moduleId) ?? ERP_MODULES[0];
 
   const renderModuleBody = () => {
@@ -618,30 +657,56 @@ const ModuleContent: React.FC<{
         return <DashboardOverview onSelectModule={onSelectModule} />;
       case "pos":
         return <PosWorkspace />;
+      case "sales":
+        return <SalesWorkspace />;
       case "cash":
         return <CashWorkspace />;
       case "online-orders":
         return <OnlineOrdersWorkspace />;
+      case "web-catalog":
+        return <WebCatalogWorkspace onSelectModule={onSelectModule} />;
+      case "web-pricing":
+        return <WebPricingWorkspace onSelectModule={onSelectModule} />;
+      case "web-stock":
+        return <WebStockWorkspace onSelectModule={onSelectModule} />;
       case "catalog":
-        return <CatalogWorkspace activeModuleId={moduleId} onSelectModule={onSelectModule} />;
+        return (
+          <CatalogWorkspace
+            activeModuleId={moduleId}
+            onSelectModule={onSelectModule}
+            onRegisterPurchase={
+              canRegisterPurchase
+                ? () => {
+                    setOpenDirectPurchase(true);
+                    onSelectModule("purchases");
+                  }
+                : undefined
+            }
+          />
+        );
       case "pricing":
         return <PricingWorkspace onSelectModule={onSelectModule} />;
       case "stock":
       case "labels":
         return <StockWorkspace activeModuleId={moduleId} onSelectModule={onSelectModule} />;
       case "stock-counts":
-        return <StockWorkspace activeModuleId="stock" onSelectModule={onSelectModule} />;
+        return <StockWorkspace activeModuleId="stock-counts" onSelectModule={onSelectModule} />;
       case "purchases":
       case "suppliers":
-        return <PurchasesWorkspace activeModuleId={moduleId} onSelectModule={onSelectModule} />;
+        return <PurchasesWorkspace activeModuleId={moduleId} onSelectModule={onSelectModule}
+          initialDirectPurchase={openDirectPurchase} onDirectPurchaseHandled={() => setOpenDirectPurchase(false)} />;
       case "customers":
         return <CustomersWorkspace />;
       case "quotes":
-        return <QuotesWorkspace />;
+        return <QuotesWorkspace initialRepairId={quoteRepairId} onInitialRepairHandled={() => setQuoteRepairId(null)} />;
       case "repairs":
       case "repair-tests":
       case "warranties":
-        return <RepairsWorkspace activeModuleId={moduleId} onSelectModule={onSelectModule} />;
+        return <RepairsWorkspace
+          activeModuleId={moduleId}
+          onSelectModule={onSelectModule}
+          onCreateQuote={(repairId) => { setQuoteRepairId(repairId); onSelectModule("quotes"); }}
+        />;
       case "pc-builds":
         return <PcBuildsWorkspace />;
       case "trade-ins":
@@ -650,8 +715,9 @@ const ModuleContent: React.FC<{
         return <AccountsWorkspace />;
       case "accounting":
       case "profitability":
-      case "reports":
         return <AccountingWorkspace activeModuleId={moduleId} onSelectModule={onSelectModule} />;
+      case "reports":
+        return <ReportsWorkspace activeModuleId={moduleId} onSelectModule={onSelectModule} />;
       case "documents":
         return <DocumentsWorkspace />;
       case "whatsapp":

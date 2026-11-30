@@ -42,6 +42,15 @@ const receipt: DocumentSaleReceipt = {
 };
 
 describe("SaleReceipt", () => {
+  it("muestra cuotas sin recargo en el comprobante", () => {
+    render(<SaleReceipt receipt={{
+      ...receipt,
+      payments: [{ method_name: "Tarjeta", amount: 300, currency_code: "ARS", occurred_at: "2026-11-28",
+        reversed: false, installment_count: 3, surcharge_amount: 0, surcharge_percent: 0 }],
+    }} />);
+    expect(screen.getByText(/Tarjeta.*3 cuotas/)).toBeInTheDocument();
+  });
+
   it("renders a printable local receipt with real line items and totals", () => {
     render(<SaleReceipt receipt={receipt} />);
 

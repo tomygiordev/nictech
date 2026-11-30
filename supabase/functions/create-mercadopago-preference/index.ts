@@ -6,6 +6,10 @@ import {
   checkoutTotal,
   buildMercadoPagoItems,
   buildOrderItems,
+  confirmedPreferenceExpiry,
+  isDefinitivePreferenceRejection,
+  preferenceRequestedUntil,
+  preferenceValidity,
   validateCatalogItems,
   type ProductRecord,
   type VariantRecord,
@@ -174,9 +178,9 @@ Deno.serve(async (req) => {
       .map((item) => item.variant_id)
       .filter((variantId): variantId is string => Boolean(variantId));
     const [productsResult, variantsResult, productVariantsResult] = await Promise.all([
-      supabase.from("products").select("id, name, stock, image_url").eq("is_active", true).in("id", productIds),
+      supabase.from("products").select("id, name, image_url").eq("is_active", true).in("id", productIds),
       variantIds.length
-        ? supabase.from("product_variants").select("id, product_id, color, stock, image_url").eq("is_active", true).in("id", variantIds)
+        ? supabase.from("product_variants").select("id, product_id, color, image_url").eq("is_active", true).in("id", variantIds)
         : Promise.resolve({ data: [] as VariantRecord[], error: null }),
       supabase.from("product_variants").select("product_id").in("product_id", productIds),
     ]);
@@ -211,6 +215,18 @@ Deno.serve(async (req) => {
         throw new Error("La variante no está habilitada para cobro online en el ERP.");
       }
     }
+    const preconditions = await supabase.schema("erp").rpc("check_web_payment_preconditions", {
+      p_org: organizationId,
+      p_branch: Deno.env.get("ERP_BRANCH_ID")?.trim() || null,
+      p_location: Deno.env.get("ERP_STOREFRONT_LOCATION_ID")?.trim() || null,
+      p_method: Deno.env.get("ERP_MERCADOPAGO_PAYMENT_METHOD_ID")?.trim() || null,
+      p_snapshot: Deno.env.get("ERP_STORE_EXCHANGE_SNAPSHOT_ID")?.trim() || null,
+      p_items: requestedItems,
+    });
+    if (preconditions.error || preconditions.data !== true) {
+      console.error("ERP checkout preconditions failed", preconditions.error);
+      return jsonResponse(req, { error: "No se puede iniciar el pago. Intentá más tarde o contactá al local." }, 409);
+    }
     const resolvedPrices = await Promise.all(requestedItems.map(async (item) => {
       const { data, error } = await supabase.schema("erp").rpc("resolve_catalog_effective_price_internal", {
         p_organization_id: organizationId,
@@ -244,6 +260,7 @@ Deno.serve(async (req) => {
     }
     const persistedItems = buildOrderItems(validatedItems);
 
+    let requestedUntil = preferenceRequestedUntil(Date.now());
     const { error: insertOrderError } = await supabase.from("orders").insert({
       id: checkoutId,
       status: "pending",
@@ -251,12 +268,13 @@ Deno.serve(async (req) => {
       items: persistedItems,
       payer,
       stock_decremented: false,
+      mercadopago_preference_requested_until: requestedUntil,
       updated_at: new Date().toISOString(),
     });
     if (insertOrderError?.code === "23505") {
       const { data: existingOrder, error: existingOrderError } = await supabase
         .from("orders")
-        .select("id, status, total, items, payer")
+        .select("id, status, total, items, payer, mercadopago_preference_requested_until")
         .eq("id", checkoutId)
         .single();
       if (
@@ -265,11 +283,19 @@ Deno.serve(async (req) => {
         !Number.isFinite(Number(existingOrder.total)) ||
         Math.round(Number(existingOrder.total) * 100) !== Math.round(total * 100) ||
         comparableJson(existingOrder.items) !== comparableJson(persistedItems) ||
-        comparableJson(existingOrder.payer) !== comparableJson(payer) ||
-        !["pending", "in_process"].includes(existingOrder.status)
+        comparableJson(existingOrder.payer) !== comparableJson(payer)
       ) {
         throw new Error("Este intento de checkout ya fue utilizado");
       }
+      if (existingOrder.status === "cancelled") {
+        return jsonResponse(req, { error: "El intento de pago ya se cerró.", attempt_closed: true }, 409);
+      }
+      const storedUntil = existingOrder.mercadopago_preference_requested_until;
+      if (!["pending", "in_process"].includes(existingOrder.status) || typeof storedUntil !== "string" ||
+        !(Date.parse(storedUntil) > Date.now())) {
+        throw new Error("Este intento de checkout ya fue utilizado");
+      }
+      requestedUntil = storedUntil;
     } else if (insertOrderError) {
       console.error("Unable to persist pending storefront order", insertOrderError);
       throw new Error("No se pudo iniciar la orden");
@@ -277,6 +303,7 @@ Deno.serve(async (req) => {
 
     const validOrigin = resolveStorefrontOrigin(req, body.origin);
     const preference = {
+      ...preferenceValidity(requestedUntil),
       items: buildMercadoPagoItems(validatedItems),
       back_urls: {
         success: `${validOrigin}/checkout?payment=success`,
@@ -311,17 +338,42 @@ Deno.serve(async (req) => {
       },
       body: JSON.stringify(preference),
     });
-    const mpData = await parseJsonResponse(mpResponse);
     if (!mpResponse.ok) {
-      console.error("Mercado Pago preference rejected", { status: mpResponse.status, cause: mpData.cause });
+      console.error("Mercado Pago preference rejected", { status: mpResponse.status });
+      if (isDefinitivePreferenceRejection(mpResponse.status)) {
+        const { data: cancelled, error: cancelError } = await supabase.from("orders").update({
+          status: "cancelled", updated_at: new Date().toISOString(),
+        }).eq("id", checkoutId).eq("status", "pending").is("payment_id", null).is("mercadopago_preference_id", null)
+          .select("id").maybeSingle();
+        if (cancelError) console.error("Could not close rejected checkout", cancelError);
+        if (!cancelError && cancelled) {
+          return jsonResponse(req, { error: "Mercado Pago no pudo iniciar el pago", attempt_closed: true }, 400);
+        }
+      }
       throw new Error("Mercado Pago no pudo iniciar el pago");
     }
+    const mpData = await parseJsonResponse(mpResponse);
+    if (typeof mpData.id !== "string" || !mpData.id.trim()) {
+      throw new Error("Mercado Pago no devolvió el identificador de la preferencia");
+    }
+    const preferenceId = mpData.id.trim();
+    const expiresAt = confirmedPreferenceExpiry(mpData, requestedUntil);
+    const { error: savePreferenceError } = await supabase.from("orders").update({
+      mercadopago_preference_id: preferenceId,
+      mercadopago_preference_expires_at: expiresAt,
+      updated_at: new Date().toISOString(),
+    }).eq("id", checkoutId).neq("status", "cancelled").select("id").single();
+    if (savePreferenceError) {
+      console.error("Could not save Mercado Pago preference", savePreferenceError);
+      throw new Error("No se pudo guardar la preferencia de pago");
+    }
+    if (!expiresAt) throw new Error("No se pudo verificar el vencimiento de la preferencia");
     if (typeof mpData.init_point !== "string") {
       throw new Error("Mercado Pago no devolvió una URL de pago");
     }
 
     return jsonResponse(req, {
-      id: mpData.id,
+      id: preferenceId,
       init_point: mpData.init_point,
       sandbox_init_point: mpData.sandbox_init_point,
       total,

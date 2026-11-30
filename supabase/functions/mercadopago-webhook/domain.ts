@@ -72,3 +72,18 @@ export function mapPaymentStatus(value: unknown): "approved" | "pending" | "reje
   if (value === "refunded" || value === "charged_back") return "refunded";
   return "pending";
 }
+
+export async function getResetPaymentReplay(
+  lookup: () => PromiseLike<{ data: unknown; error: { message: string } | null }>,
+): Promise<{ success: true; already_processed: true } | null> {
+  const { data, error } = await lookup();
+  if (error) throw new Error(`No se pudo verificar la deduplicación del pago: ${error.message}`);
+  if (typeof data !== "boolean") throw new Error("La verificación de deduplicación devolvió una respuesta inválida");
+  return data ? { success: true, already_processed: true } : null;
+}
+
+export function classifyArchivedPayment(status: ReturnType<typeof mapPaymentStatus>): "replay" | "refund" | "ignore" {
+  if (status === "approved") return "replay";
+  if (status === "refunded") return "refund";
+  return "ignore";
+}

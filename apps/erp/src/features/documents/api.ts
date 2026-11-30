@@ -166,6 +166,9 @@ export const parseDocumentSaleReceipt = (value: unknown): DocumentSaleReceipt =>
       amount: parseReceiptNumber(values["amount"], "el importe del pago " + (index + 1)),
       currency_code: parseReceiptText(values["currency_code"], "la moneda del pago " + (index + 1)),
       occurred_at: parseReceiptText(values["occurred_at"], "la fecha del pago " + (index + 1)),
+      installment_count: parseOptionalReceiptNumber(values["installment_count"]) ?? 1,
+      surcharge_percent: parseOptionalReceiptNumber(values["surcharge_percent"]) ?? 0,
+      surcharge_amount: parseOptionalReceiptNumber(values["surcharge_amount"]) ?? 0,
       reversed: values["reversed"],
     };
   });

@@ -291,4 +291,29 @@ describe("resolveDisplayPrice", () => {
     expect(hasValidDiscount(expired)).toBe(false);
     expect(hasValidDiscount(none)).toBe(false);
   });
+
+  it("usa precio web diferenciado del ERP cuando difiere del legacy sin promo activa", () => {
+    const index = indexPromotionPrices([
+      {
+        product_id: "prod-web-price",
+        variant_id: null,
+        list_price: 115000,
+        effective_price: 115000,
+        promotion_id: null,
+        promotion_ends_at: null,
+      },
+    ]);
+
+    const resolved = resolveDisplayPrice(
+      { productId: "prod-web-price", legacyPrice: 100000 },
+      index,
+    );
+
+    expect(resolved).toEqual({
+      price: 115000,
+      originalPrice: null,
+      saleExpiresAt: null,
+      source: "erp",
+    });
+  });
 });

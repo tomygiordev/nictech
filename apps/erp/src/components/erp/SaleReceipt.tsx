@@ -125,6 +125,10 @@ const SaleReceipt = ({ receipt }: SaleReceiptProps) => {
           {receipt.payments.map((payment, index) => (
             <li key={receipt.sale_id + "-payment-" + index}>
               {payment.method_name} · {formatter(payment.amount, payment.currency_code)}
+              {(payment.installment_count ?? 1) > 1 && ` · ${payment.installment_count} cuotas`}
+              {(payment.surcharge_amount ?? 0) > 0 && (
+                ` · Recargo ${payment.surcharge_percent}% (${formatter(payment.surcharge_amount ?? 0, payment.currency_code)})`
+              )}
               {payment.reversed ? " · Reverso registrado en ERP" : " · Pago original"}
             </li>
           ))}

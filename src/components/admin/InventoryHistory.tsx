@@ -128,7 +128,7 @@ function generateHistoryPDF(movements: Movement[], stats: ReportStats, meta: Rep
 <html lang="es">
 <head>
   <meta charset="UTF-8"/>
-  <title>Informe de Inventario — NicTech</title>
+  <title>Informe de Inventario — Nictech</title>
   <style>
     * { margin:0; padding:0; box-sizing:border-box; }
     body { font-family:'Segoe UI',Arial,sans-serif; font-size:12px; color:#111; background:#fff; padding:32px 36px; max-width:900px; margin:0 auto; }
@@ -240,7 +240,7 @@ function generateHistoryPDF(movements: Movement[], stats: ReportStats, meta: Rep
     <tbody>${rows}</tbody>
   </table>
 
-  <div class="footer">NicTech · Informe generado el ${genDate} · ${movements.length} movimiento${movements.length !== 1 ? 's' : ''}</div>
+  <div class="footer">Nictech · Informe generado el ${genDate} · ${movements.length} movimiento${movements.length !== 1 ? 's' : ''}</div>
 
   <script>window.onload = () => { window.print(); }</script>
 </body>
@@ -307,7 +307,7 @@ function generateOrdersPDF(orders: OnlineOrder[], dateRange: DateRange) {
 <html lang="es">
 <head>
   <meta charset="UTF-8"/>
-  <title>Reporte de Ventas Online — NicTech</title>
+  <title>Reporte de Ventas Online — Nictech</title>
   <style>
     * { margin:0; padding:0; box-sizing:border-box; }
     body { font-family:'Segoe UI',Arial,sans-serif; font-size:12px; color:#111; background:#fff; padding:32px 36px; max-width:900px; margin:0 auto; }
@@ -375,7 +375,7 @@ function generateOrdersPDF(orders: OnlineOrder[], dateRange: DateRange) {
     </tr></thead>
     <tbody>${rows}</tbody>
   </table>
-  <div class="footer">NicTech · Reporte generado el ${genDate} · ${orders.length} orden${orders.length !== 1 ? 'es' : ''}</div>
+  <div class="footer">Nictech · Reporte generado el ${genDate} · ${orders.length} orden${orders.length !== 1 ? 'es' : ''}</div>
   <script>window.onload = () => { window.print(); }</script>
 </body>
 </html>`;

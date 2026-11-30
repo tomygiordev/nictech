@@ -1,5 +1,6 @@
 export type ErpArea =
   | "operaciones"
+  | "web"
   | "inventario"
   | "taller"
   | "comercial"
@@ -19,11 +20,75 @@ export interface ErpModuleDefinition {
 export const ERP_MODULES = [
   { id: "dashboard", area: "operaciones", label: "Centro operativo", description: "Tareas, excepciones y estado diario", permission: "dashboard.view", stage: 10 },
   { id: "pos", area: "operaciones", label: "Punto de venta", description: "Ventas presenciales y pagos", permission: "sales.create", stage: 5 },
+  {
+    id: "sales",
+    area: "operaciones",
+    label: "Ventas",
+    description: "Historial de ventas, reparaciones y cobros",
+    permission: "sales.view",
+    stage: 5,
+  },
   { id: "cash", area: "operaciones", label: "Caja", description: "Apertura, movimientos, arqueo y cierre", permission: "cash.view", stage: 5 },
-  { id: "online-orders", area: "operaciones", label: "Pedidos online", description: "Preparación, entrega y devoluciones", permission: "orders.view", stage: 5 },
-  { id: "catalog", area: "inventario", label: "Productos y servicios", description: "Catálogo interno y publicación web", permission: "catalog.view", stage: 2 },
-  { id: "stock", area: "inventario", label: "Existencias", description: "Ubicaciones, reservas y movimientos", permission: "stock.view", stage: 3 },
-  { id: "labels", area: "inventario", label: "Códigos y etiquetas", description: "Barras, QR, series e IMEI", permission: "labels.print", stage: 3 },
+  {
+    id: "online-orders",
+    area: "web",
+    label: "Pedidos online",
+    description: "Preparación, entrega y devoluciones",
+    permission: "orders.view",
+    stage: 5,
+  },
+  {
+    id: "web-catalog",
+    area: "web",
+    label: "Catálogo web",
+    description: "Productos publicados, foto, descripción y destacados",
+    permission: "web.manage",
+    stage: 7,
+  },
+  {
+    id: "web-pricing",
+    area: "web",
+    label: "Precios web",
+    description: "Precios diferenciados para la tienda online",
+    permission: "web.manage",
+    stage: 7,
+  },
+  {
+    id: "web-stock",
+    area: "web",
+    label: "Publicación de stock",
+    description: "Cómo se muestra el stock en la tienda online",
+    permission: "web.manage",
+    stage: 7,
+  },
+  {
+    id: "catalog",
+    area: "inventario",
+    label: "Catálogo de productos",
+    description: "Catálogo interno y publicación web",
+    permission: "catalog.view",
+    stage: 2,
+  },
+  {
+    id: "stock",
+    area: "inventario",
+    label: "Stock y movimientos",
+    description: "Ubicaciones, reservas y movimientos",
+    permission: "stock.view",
+    stage: 3,
+  },
+  {
+    id: "stock-counts",
+    area: "inventario",
+    label: "Inventario y conteos",
+    description: "Conteo físico",
+    permission: "stock.view",
+    stage: 3,
+  },
+  {
+    id: "labels", area: "inventario", label: "Códigos y etiquetas", description: "Barras, QR, series e IMEI",
+    permission: "labels.print", stage: 3,
+  },
   { id: "purchases", area: "comercial", label: "Compras", description: "Órdenes, recepciones y costos", permission: "purchases.view", stage: 4 },
   { id: "suppliers", area: "comercial", label: "Proveedores", description: "Condiciones, deuda e historial", permission: "suppliers.view", stage: 4 },
   { id: "customers", area: "comercial", label: "Clientes", description: "Historial unificado y equipos", permission: "customers.view", stage: 2 },
@@ -37,7 +102,7 @@ export const ERP_MODULES = [
   { id: "accounts", area: "finanzas", label: "Cuentas corrientes", description: "Saldos, cuotas y vencimientos", permission: "accounts_receivable.view", stage: 9 },
   { id: "accounting", area: "finanzas", label: "Contabilidad", description: "Asientos, períodos y conciliación", permission: "accounting.view", stage: 9 },
   { id: "profitability", area: "finanzas", label: "Rentabilidad", description: "Costos, márgenes y resultados", permission: "profitability.view", stage: 10 },
-  { id: "reports", area: "finanzas", label: "Reportes", description: "Gestión, exportaciones e inteligencia", permission: "reports.view", stage: 10 },
+  { id: "reports", area: "finanzas", label: "Informes", description: "Gestión, exportaciones e inteligencia", permission: "reports.view", stage: 10 },
   { id: "documents", area: "integraciones", label: "Documentos y facturas", description: "Emisión local de facturas; autorización externa futura opcional", permission: "documents.view", stage: 8 },
   { id: "whatsapp", area: "integraciones", label: "WhatsApp", description: "Conversaciones y automatizaciones", permission: "messages.view", stage: 8 },
   { id: "integration-health", area: "integraciones", label: "Integraciones", description: "Intentos, errores y reintentos", permission: "integrations.view", stage: 8 },
@@ -47,15 +112,21 @@ export const ERP_MODULES = [
   { id: "audit", area: "sistema", label: "Auditoría", description: "Actores, cambios y correlación", permission: "audit.view", stage: 1 },
 ] as const satisfies readonly ErpModuleDefinition[];
 
-export type ErpModuleId = (typeof ERP_MODULES)[number]["id"] | "stock-counts";
+export type ErpModuleId = (typeof ERP_MODULES)[number]["id"];
 
 export type ErpWorkspaceId =
   | "dashboard"
   | "pos"
+  | "sales"
   | "cash"
   | "online-orders"
+  | "web-catalog"
+  | "web-pricing"
+  | "web-stock"
   | "catalog"
+  | "pricing"
   | "stock"
+  | "stock-counts"
   | "purchases"
   | "customers"
   | "quotes"
@@ -94,6 +165,13 @@ export const ERP_WORKSPACES = [
     moduleIds: ["pos"],
   },
   {
+    id: "sales",
+    area: "operaciones",
+    label: "Ventas",
+    description: "Historial de ventas, reparaciones y cobros",
+    moduleIds: ["sales"],
+  },
+  {
     id: "cash",
     area: "operaciones",
     label: "Caja",
@@ -102,24 +180,53 @@ export const ERP_WORKSPACES = [
   },
   {
     id: "online-orders",
-    area: "operaciones",
+    area: "web",
     label: "Pedidos online",
     description: "Preparación, entrega y devoluciones",
     moduleIds: ["online-orders"],
   },
   {
+    id: "web-catalog",
+    area: "web",
+    label: "Catálogo web",
+    description: "Productos publicados en la tienda online, fotos, descripción y destacados",
+    moduleIds: ["web-catalog"],
+  },
+  {
+    id: "web-pricing",
+    area: "web",
+    label: "Precios web",
+    description: "Precios web diferenciados del mostrador y ajustes para la tienda online",
+    moduleIds: ["web-pricing"],
+  },
+  {
+    id: "web-stock",
+    area: "web",
+    label: "Publicación de stock",
+    description: "Modo global y por producto para mostrar u ocultar el stock en la web",
+    moduleIds: ["web-stock"],
+  },
+  {
     id: "catalog",
     area: "inventario",
-    label: "Catálogo y precios",
-    description: "Catálogo maestro de artículos, servicios y listas de precios",
-    moduleIds: ["catalog", "pricing"],
+    label: "Catálogo de productos",
+    description: "Catálogo maestro de artículos y servicios",
+    moduleIds: ["catalog"],
+  },
+  {
+    id: "pricing", area: "inventario", label: "Precios", description: "Listas y reglas de precios",
+    moduleIds: ["pricing"],
   },
   {
     id: "stock",
     area: "inventario",
-    label: "Stock y almacén",
+    label: "Stock y movimientos",
     description: "Ubicaciones, depósitos y etiquetas",
     moduleIds: ["stock", "labels"],
+  },
+  {
+    id: "stock-counts", area: "inventario", label: "Inventario y conteos", description: "Conteos físicos",
+    moduleIds: ["stock-counts"],
   },
   {
     id: "purchases",
@@ -234,8 +341,29 @@ export interface ErpModuleVisibility {
 }
 
 export const ERP_SALIDA_MODULES: readonly ErpModuleId[] = [
-  "dashboard", "pos", "cash", "online-orders", "catalog", "pricing", "stock",
-  "customers", "repairs", "users", "locations", "settings", "audit",
+  "dashboard",
+  "pos",
+  "sales",
+  "cash",
+  "online-orders",
+  "web-catalog",
+  "web-pricing",
+  "web-stock",
+  "catalog",
+  "pricing",
+  "stock",
+  "stock-counts",
+  "purchases",
+  "suppliers",
+  "customers",
+  "repairs",
+  "quotes",
+  "pc-builds",
+  "reports",
+  "users",
+  "locations",
+  "settings",
+  "audit",
 ];
 
 /** Controls presentation only; authorization remains the responsibility of permissions. */

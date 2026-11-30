@@ -22,7 +22,8 @@ import {
   StatePanel,
 } from "../../components/erp/WorkspaceUi";
 import { Field, FormError } from "../../components/erp/FormFeedback";
-import { formatCurrency } from "../../lib/formatters";
+import { todayIsoAR } from "../../lib/dates";
+import { formatCurrency, formatDate } from "../../lib/formatters";
 import { toUserMessage } from "../../lib/errors";
 import { REPAIR_STATUS_LABELS, labelOf } from "../../lib/labels";
 import { supabase } from "../../lib/supabase";
@@ -36,6 +37,7 @@ export interface CustomerRecord {
   email: string;
   phone: string;
   contactPhone?: string;
+  birthDate?: string;
   totalSpentArs: number;
   ordersCount: number;
   activeRepairs: number;
@@ -68,6 +70,8 @@ const customerFormSchema = z
     email: z.union([z.literal(""), z.string().trim().email("Ingresá un email válido.")]),
     phone: z.string().trim().max(50),
     notes: z.string().trim().max(2000),
+    birthDate: z.union([z.literal(""), z.string().date()])
+      .refine((date) => !date || date <= todayIsoAR(), "La fecha no puede ser futura."),
   })
   .superRefine((value, context) => {
     if (!value.docNumber) return;
@@ -83,7 +87,7 @@ const customerFormSchema = z
   });
 
 type CustomerFormValues = z.infer<typeof customerFormSchema>;
-const customerContactSchema = customerFormSchema.innerType().pick({ name: true, email: true, phone: true });
+const customerContactSchema = customerFormSchema.innerType().pick({ name: true, email: true, phone: true, birthDate: true });
 type CustomerContact = z.infer<typeof customerContactSchema>;
 
 const createCustomerWithPrivateDetails = async (input: {
@@ -94,8 +98,9 @@ const createCustomerWithPrivateDetails = async (input: {
   taxId: string | null;
   identityDocument: string | null;
   internalNotes: string | null;
+  birthDate: string | null;
 }): Promise<string> => {
-  const { data, error } = await supabase.rpc("create_customer_with_private_details", {
+  const { data, error } = await supabase.rpc("create_customer_with_birth_date", {
     new_kind: input.kind,
     new_display_name: input.displayName,
     new_legal_name: input.kind === "business" ? input.displayName : undefined,
@@ -105,6 +110,7 @@ const createCustomerWithPrivateDetails = async (input: {
     new_identity_document: input.identityDocument ?? undefined,
     new_address: {},
     new_internal_notes: input.internalNotes ?? undefined,
+    new_birth_date: input.birthDate ?? undefined,
   });
   if (error) throw new Error(error.message);
   if (!data) throw new Error("La base no devolvió el identificador del cliente creado.");
@@ -137,11 +143,12 @@ export const CustomersWorkspace = () => {
       email: "",
       phone: "",
       notes: "",
+      birthDate: "",
     },
   });
   const editForm = useForm<CustomerContact>({
     resolver: zodResolver(customerContactSchema),
-    defaultValues: { name: "", email: "", phone: "" },
+    defaultValues: { name: "", email: "", phone: "", birthDate: "" },
   });
 
   const openEdit = (customer: CustomerRecord) => {
@@ -149,6 +156,7 @@ export const CustomersWorkspace = () => {
       name: customer.name,
       email: customer.email === "—" ? "" : customer.email,
       phone: customer.contactPhone ?? "",
+      birthDate: customer.birthDate ?? "",
     });
     setSelectedCustomer(null);
     setCustomerToEdit(customer);
@@ -163,6 +171,7 @@ export const CustomersWorkspace = () => {
       email: "",
       phone: "",
       notes: "",
+      birthDate: "",
     });
     setIsNewModalOpen(true);
   };
@@ -179,7 +188,7 @@ export const CustomersWorkspace = () => {
       const [customersRes, repairsRes, salesRes] = await Promise.all([
         supabase
           .from("customers")
-          .select("id, code, kind, display_name, email, phone, whatsapp_phone, is_active, created_at")
+          .select("id, code, kind, display_name, email, phone, whatsapp_phone, birth_date, is_active, created_at")
           .eq("is_active", true)
           .order("created_at", { ascending: false }),
         supabase
@@ -231,6 +240,7 @@ export const CustomersWorkspace = () => {
           email: c.email || "—",
           phone: c.phone || c.whatsapp_phone || "—",
           contactPhone: c.phone ?? "",
+          birthDate: c.birth_date ?? "",
           totalSpentArs: cSales.totalArs,
           ordersCount: cSales.count,
           activeRepairs: activeRepairsCount,
@@ -271,6 +281,7 @@ export const CustomersWorkspace = () => {
         taxId: values.docType === "CUIT" ? normalizedDocument : null,
         identityDocument: values.docType === "DNI" ? normalizedDocument : null,
         internalNotes: values.notes || null,
+        birthDate: values.birthDate || null,
       });
 
       setFeedback({ type: "success", message: `¡Cliente "${values.name}" registrado correctamente!` });
@@ -329,7 +340,8 @@ export const CustomersWorkspace = () => {
     editForm.clearErrors("root.server");
     try {
       const { data, error: updateError } = await supabase.from("customers")
-        .update({ display_name: values.name, email: values.email || null, phone: values.phone || null })
+        .update({ display_name: values.name, email: values.email || null, phone: values.phone || null,
+          birth_date: values.birthDate || null })
         .eq("id", customerToEdit.id)
         .eq("organization_id", organizationId)
         .eq("is_active", true)
@@ -571,6 +583,12 @@ export const CustomersWorkspace = () => {
                 </strong>
               </div>
               <div>
+                <span className="stat-label">Fecha de nacimiento</span>
+                <strong style={{ display: "block", fontSize: "13px", marginTop: "2px" }}>
+                  {selectedCustomer.birthDate ? formatDate(selectedCustomer.birthDate) : "No registrada"}
+                </strong>
+              </div>
+              <div>
                 <span className="stat-label">Facturado Histórico</span>
                 <strong style={{ display: "block", fontSize: "14px", marginTop: "2px", color: "var(--brand-primary)" }}>
                   {formatCurrency(selectedCustomer.totalSpentArs, "ARS")}
@@ -635,7 +653,10 @@ export const CustomersWorkspace = () => {
             <div className="erp-modal-footer">
               {selectedCustomer.phone && selectedCustomer.phone !== "—" && (
                 <a
-                  href={`https://wa.me/${selectedCustomer.phone.replace(/[^0-9]/g, "")}?text=Hola%20${encodeURIComponent(selectedCustomer.name)},%20te%20escribimos%20desde%20NicTech.`}
+                  href={
+                    `https://wa.me/${selectedCustomer.phone.replace(/[^0-9]/g, "")}` +
+                    `?text=Hola%20${encodeURIComponent(selectedCustomer.name)},%20te%20escribimos%20desde%20Nictech.`
+                  }
                   target="_blank"
                   rel="noreferrer"
                   className="btn-secondary"
@@ -674,6 +695,9 @@ export const CustomersWorkspace = () => {
           </Field>
           <Field label="Teléfono" error={editForm.formState.errors.phone?.message}>
             {(a11y) => <input {...a11y} className="erp-form-input" type="tel" {...editForm.register("phone")} />}
+          </Field>
+          <Field label="Fecha de nacimiento" error={editForm.formState.errors.birthDate?.message}>
+            {(a11y) => <input {...a11y} className="erp-form-input" type="date" max={todayIsoAR()} {...editForm.register("birthDate")} />}
           </Field>
           <div className="erp-modal-footer">
             <button type="button" className="btn-secondary" onClick={() => setCustomerToEdit(null)}>Cancelar</button>
@@ -774,6 +798,10 @@ export const CustomersWorkspace = () => {
               )}
             </Field>
           </div>
+
+          <Field label="Fecha de nacimiento" error={form.formState.errors.birthDate?.message}>
+            {(a11y) => <input {...a11y} className="erp-form-input" type="date" max={todayIsoAR()} {...form.register("birthDate")} />}
+          </Field>
 
           {hasPermission("customers.view_sensitive") && (
             <Field

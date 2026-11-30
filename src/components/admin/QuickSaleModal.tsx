@@ -188,7 +188,7 @@ function generateOrderPDF(sale: SaleSnapshot) {
 
   <div class="footer">
     <strong>¡Gracias por su compra!</strong><br>
-    NicTech · Este documento es un comprobante interno de venta
+    Nictech · Este documento es un comprobante interno de venta
   </div>
 
   <script>window.onload = () => { window.print(); }</script>
