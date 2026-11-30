@@ -88,7 +88,13 @@ const channels = [
   { key: "web_ars", label: "Web", color: "#38bdf8" },
   { key: "repairs_ars", label: "Reparaciones", color: "#10b981" },
 ] as const;
-const repairLine = { label: "Reparaciones abiertas", color: "#f59e0b" };
+const repairLine = { label: "Reparaciones abiertas", color: "#0b5bd3" };
+const volumeBar = { label: "Volumen facturado", color: "#dbe7f3" };
+
+function capitalizeLabel(label: string) {
+  const clean = label.replace(/\.$/, "");
+  return clean.charAt(0).toUpperCase() + clean.slice(1);
+}
 
 function generateCommercialEvolution(period: PeriodType, series: DashboardMetrics["series"]): ChartPoint[] {
   const byMonth = period === "year" || period === "6m";
@@ -138,6 +144,9 @@ function CustomChartTooltip({
   return (
     <div style={{ background: "#fff", border: "1px solid var(--border-line)", borderRadius: 8, padding: "8px 12px", fontSize: 13 }}>
       <strong>{point.fullLabel}</strong>
+      {visibleChannels.length > 0 && (
+        <div>{volumeBar.label}: {formatCurrency(visibleChannels.reduce((sum, { key }) => sum + point[key], 0))}</div>
+      )}
       {visibleChannels.map(({ key, label }) => (
         <div key={key}>{label}: {formatCurrency(point[key])}</div>
       ))}
@@ -251,10 +260,19 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onSelectMo
   const loading = dashboard.status === "loading";
   const loadError = dashboard.status === "error" ? dashboard.message : null;
   const pendingValue = loading ? "…" : "No disponible";
-  const visibleChannels = metrics && !metrics.can_view_sales ? [] : channels;
+  const canViewSales = !metrics || metrics.can_view_sales;
+  const visibleChannels = useMemo(() => (canViewSales ? channels : []), [canViewSales]);
   const chartData = useMemo(
     () => metrics ? generateCommercialEvolution(selectedPeriod, metrics.series) : [],
     [selectedPeriod, metrics],
+  );
+  const chartRows = useMemo(
+    () => chartData.map((point) => ({
+      ...point,
+      label: capitalizeLabel(point.label),
+      volume_ars: visibleChannels.reduce((sum, { key }) => sum + point[key], 0),
+    })),
+    [chartData, visibleChannels],
   );
   const hasChartActivity = chartData.some((point) =>
     point.repairs_opened > 0 || visibleChannels.some(({ key }) => point[key] !== 0),
@@ -367,9 +385,9 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onSelectMo
               ) : !hasChartActivity ? (
                 <StatePanel type="empty" message="No hubo ventas ni ingresos al taller en este período." />
               ) : (
-                <ResponsiveContainer width="100%" height={250}>
+                <ResponsiveContainer width="100%" height={260}>
                   <ComposedChart
-                    data={chartData}
+                    data={chartRows}
                     margin={{ top: 12, right: 12, left: -4, bottom: 4 }}
                     barCategoryGap="28%"
                     accessibilityLayer
@@ -408,28 +426,26 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onSelectMo
                       allowDecimals={false}
                     />
                     <Tooltip content={<CustomChartTooltip visibleChannels={visibleChannels} />} />
-                    {visibleChannels.map(({ key, label, color }, index) => (
+                    {visibleChannels.length > 0 && (
                       <Bar
-                        key={key}
                         yAxisId="left"
-                        dataKey={key}
-                        name={label}
-                        stackId="sales"
-                        fill={color}
-                        maxBarSize={36}
-                        radius={index === visibleChannels.length - 1 ? [6, 6, 0, 0] : [0, 0, 0, 0]}
+                        dataKey="volume_ars"
+                        name={volumeBar.label}
+                        fill={volumeBar.color}
+                        maxBarSize={40}
+                        radius={[6, 6, 0, 0]}
                         isAnimationActive={false}
                       />
-                    ))}
+                    )}
                     <Line
                       yAxisId="right"
                       type="monotone"
                       dataKey="repairs_opened"
                       name={repairLine.label}
                       stroke={repairLine.color}
-                      strokeWidth={2}
-                      dot={{ r: 3, fill: "#ffffff", stroke: repairLine.color, strokeWidth: 2 }}
-                      activeDot={{ r: 5, fill: repairLine.color, stroke: "#ffffff", strokeWidth: 2 }}
+                      strokeWidth={2.5}
+                      dot={{ r: 4, fill: repairLine.color, stroke: "#ffffff", strokeWidth: 2 }}
+                      activeDot={{ r: 6, fill: repairLine.color, stroke: "#ffffff", strokeWidth: 2 }}
                       isAnimationActive={false}
                     />
                   </ComposedChart>
@@ -439,14 +455,14 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onSelectMo
 
             {hasChartActivity && (
               <div className="flow-chart-legend" style={{ flexWrap: "wrap", gap: "8px 16px" }}>
-                {visibleChannels.map(({ key, label, color }) => (
-                  <div className="legend-item" key={key}>
-                    <span aria-hidden="true" className="legend-dot" style={{ background: color }} />
-                    <span>{label}</span>
+                {visibleChannels.length > 0 && (
+                  <div className="legend-item">
+                    <span aria-hidden="true" className="legend-dot" style={{ background: "#9dbfe6" }} />
+                    <span>{volumeBar.label}</span>
                   </div>
-                ))}
+                )}
                 <div className="legend-item">
-                  <span aria-hidden="true" style={{ width: 14, borderTop: `2px solid ${repairLine.color}` }} />
+                  <span aria-hidden="true" className="legend-dot" style={{ background: repairLine.color }} />
                   <span>{repairLine.label}</span>
                 </div>
               </div>
