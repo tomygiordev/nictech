@@ -48,7 +48,9 @@ export interface DbCatalogProduct {
   internal_name: string;
   public_name: string | null;
   public_description?: string | null;
-  sheet_template?: "celular" | "accesorio" | "funda";
+  sheet_template?: "celular" | "accesorio" | "funda" | "generic";
+  product_type_id?: string;
+  type_attributes?: Record<string, string | number | boolean>;
   web_status?: "draft" | "published" | "paused";
   tags?: string[];
   condition?: "nuevo" | "usado" | "reacondicionado" | null;
@@ -57,6 +59,9 @@ export interface DbCatalogProduct {
   sheet_fields_initialized?: boolean;
   base_sale_price: number;
   base_cost?: number;
+  supplier_code?: string | null;
+  secondary_code?: string | null;
+  preferred_supplier_id?: string | null;
   tax_rate_percent: number;
   is_active: boolean;
   item_kind: string;
@@ -69,6 +74,7 @@ export interface DbCatalogProduct {
   product_categories?: { name: string } | null;
   brands?: { name: string } | null;
   product_models?: { name: string } | null;
+  product_identifiers?: Array<DbVariantIdentifier & { variant_id: string | null }>;
   product_variants?: DbProductVariant[];
   stock_balances?: DbStockBalance[];
 }

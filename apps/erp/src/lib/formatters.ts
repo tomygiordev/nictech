@@ -1,5 +1,5 @@
 /**
- * NicTech ERP - Common Data Formatters & Utilities
+ * Nictech ERP - Common Data Formatters & Utilities
  */
 
 import { AR_TIME_ZONE } from "./dates";

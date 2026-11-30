@@ -4,10 +4,17 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PurchasesWorkspace } from "./PurchasesWorkspace";
 
-const mock = vi.hoisted(() => ({ from: vi.fn(), rpc: vi.fn(), insert: vi.fn() }));
+const mock = vi.hoisted(() => ({
+  from: vi.fn(),
+  rpc: vi.fn(),
+  insert: vi.fn(),
+  update: vi.fn(),
+  hasPermission: vi.fn((_permission: string) => true),
+  singleResult: { data: { id: "550e8400-e29b-41d4-a716-446655440003" } as unknown, error: null as unknown },
+}));
 
 vi.mock("../../auth/ErpAuthContext", () => ({
-  useErpAuth: () => ({ organizationId: "test-org", hasPermission: () => true }),
+  useErpAuth: () => ({ organizationId: "test-org", hasPermission: (permission: string) => mock.hasPermission(permission) }),
 }));
 
 vi.mock("../../lib/supabase", () => ({
@@ -89,11 +96,16 @@ beforeEach(() => {
       order: () => result,
       then: result.then.bind(result),
       insert: mock.insert,
+      update: (payload: unknown) => { mock.update(payload); return query; },
+      single: () => Promise.resolve(mock.singleResult),
     };
     return query;
   });
   mock.rpc.mockReset().mockResolvedValue({ data: "result-id", error: null });
   mock.insert.mockReset().mockResolvedValue({ error: null });
+  mock.update.mockReset();
+  mock.hasPermission.mockReset().mockImplementation(() => true);
+  mock.singleResult = { data: { id: supplier.id }, error: null };
 });
 
 afterEach(cleanup);
@@ -264,6 +276,51 @@ function dialogForApproval() {
 }
 
 describe("errores en los diálogos de compras y proveedores", () => {
+  it("abre registrar compra ante navegación desde catálogo", async () => {
+    const handled = vi.fn();
+    mock.rpc.mockResolvedValue({ data: [], error: null });
+    render(<PurchasesWorkspace initialDirectPurchase onDirectPurchaseHandled={handled} />);
+    expect(await screen.findByRole("dialog", { name: "Registrar compra" })).toBeInTheDocument();
+    expect(handled).toHaveBeenCalledOnce();
+  });
+  it("edita un proveedor existente", async () => {
+    render(<PurchasesWorkspace activeModuleId="suppliers" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Editar" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Editar proveedor" }));
+    fireEvent.change(dialog.getByLabelText(/Razón social/), { target: { value: "Sur SA" } });
+    fireEvent.click(dialog.getByRole("button", { name: "Guardar proveedor" }));
+    await waitFor(() => expect(mock.update).toHaveBeenCalledWith(expect.objectContaining({ display_name: "Sur SA" })));
+    expect(await screen.findByText("Proveedor actualizado: Sur SA.")).toBeInTheDocument();
+  });
+  it("solicita confirmación antes de dar de baja lógica", async () => {
+    render(<PurchasesWorkspace activeModuleId="suppliers" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Dar de baja" }));
+    expect(mock.update).not.toHaveBeenCalled();
+    const dialog = within(screen.getByRole("dialog", { name: "Dar de baja proveedor" }));
+    fireEvent.click(dialog.getByRole("button", { name: "Dar de baja" }));
+    await waitFor(() => expect(mock.update).toHaveBeenCalledWith({ is_active: false }));
+    expect(await screen.findByText("Proveedor dado de baja.")).toBeInTheDocument();
+  });
+  it("valida CUIT y guarda los datos separados del proveedor", async () => {
+    render(<PurchasesWorkspace activeModuleId="suppliers" />);
+    await screen.findByText("Distribuidora Sur");
+    fireEvent.click(screen.getByRole("button", { name: "Nuevo proveedor" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Registrar proveedor" }));
+    fireEvent.change(dialog.getByLabelText(/Razón social/), { target: { value: "Mayorista" } });
+    fireEvent.change(dialog.getByLabelText(/CUIT/), { target: { value: "20-12345678-7" } });
+    fireEvent.click(dialog.getByRole("button", { name: "Guardar proveedor" }));
+    expect(await dialog.findByText("Ingresá un CUIT válido.")).toBeInTheDocument();
+    expect(mock.insert).not.toHaveBeenCalled();
+    fireEvent.change(dialog.getByLabelText(/CUIT/), { target: { value: "20-12345678-6" } });
+    fireEvent.change(dialog.getByLabelText("Email"), { target: { value: "ventas@example.com" } });
+    fireEvent.change(dialog.getByLabelText("Contacto"), { target: { value: "Ana" } });
+    fireEvent.change(dialog.getByLabelText("Dirección"), { target: { value: "Calle 1" } });
+    fireEvent.click(dialog.getByRole("button", { name: "Guardar proveedor" }));
+    await waitFor(() => expect(mock.insert).toHaveBeenCalledWith(expect.objectContaining({
+      display_name: "Mayorista", tax_id: "20123456786", contact_name: "Ana", email: "ventas@example.com",
+      address: { line: "Calle 1" },
+    })));
+  });
   it("muestra el error al aprobar dentro de un diálogo", async () => {
     mock.rpc.mockResolvedValue({ data: null, error: denied });
     render(<PurchasesWorkspace />);
@@ -341,5 +398,36 @@ describe("errores en los diálogos de compras y proveedores", () => {
 
     resolveOrders({ data: [], error: null });
     expect(await screen.findByText("No hay órdenes de compra registradas en el ERP.")).toBeInTheDocument();
+  });
+
+  it("oculta Registrar compra si falta algún permiso que exige la recepción directa", async () => {
+    mock.hasPermission.mockImplementation((perm: string) => perm !== "costs.manage");
+    render(<PurchasesWorkspace />);
+    await screen.findByText("Distribuidora Sur");
+    expect(screen.queryByRole("button", { name: "Registrar compra" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Nueva orden de compra/ })).toBeInTheDocument();
+  });
+
+  it("oculta botones de alta sin permisos .manage y cierra confirmación si falla la baja", async () => {
+    mock.hasPermission.mockImplementation((perm: string) => perm === "purchases.view" || perm === "suppliers.view");
+    const handled = vi.fn();
+    const { rerender } = render(<PurchasesWorkspace initialDirectPurchase onDirectPurchaseHandled={handled} />);
+    await screen.findByText("Distribuidora Sur");
+    expect(screen.queryByRole("button", { name: "Registrar compra" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Nueva orden de compra/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Registrar compra" })).not.toBeInTheDocument();
+    expect(handled).toHaveBeenCalledOnce();
+
+    rerender(<PurchasesWorkspace activeModuleId="suppliers" />);
+    expect(screen.queryByRole("button", { name: /Nuevo proveedor/ })).not.toBeInTheDocument();
+
+    mock.hasPermission.mockImplementation(() => true);
+    mock.singleResult = { data: null, error: denied };
+    rerender(<PurchasesWorkspace activeModuleId="suppliers" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Dar de baja" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Dar de baja proveedor" }));
+    fireEvent.click(dialog.getByRole("button", { name: "Dar de baja" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Dar de baja proveedor" })).not.toBeInTheDocument());
+    expect(await screen.findByText("No tenés permiso para realizar esta acción.")).toBeInTheDocument();
   });
 });

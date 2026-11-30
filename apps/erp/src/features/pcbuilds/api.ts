@@ -63,6 +63,7 @@ export interface PcBuildComponentInput {
 }
 
 export interface CreatePcBuildInput {
+  operationKey: string;
   branchId: string;
   customerId: string;
   title: string;
@@ -241,9 +242,15 @@ export const listLatestPcBuildCompatibilityResults = async (
 
 export const listPcBuildFormOptions = async (): Promise<PcBuildFormOptions> => {
   const [branchesResult, customersResult, productsResult, locationsResult] = await Promise.all([
-    client().from("branches").select("id,code,name").order("name"),
-    client().from("customers").select("id,code,display_name").order("display_name"),
-    client().from("products").select("id,internal_code,internal_name").eq("is_active", true).order("internal_name"),
+    client().from("branches").select("id,code,name").eq("is_active", true).order("name"),
+    client().from("customers").select("id,code,display_name").eq("is_active", true).order("display_name"),
+    client()
+      .from("products")
+      .select("id,internal_code,internal_name")
+      .eq("is_active", true)
+      .eq("item_kind", "product")
+      .neq("inventory_tracking", "none")
+      .order("internal_name"),
     client().from("locations").select("id,branch_id,name").eq("is_active", true).order("name"),
   ]);
 
@@ -283,6 +290,7 @@ export const createPcBuildAtomic = async (
   const { data, error } = await client().rpc("create_pc_build_atomic", {
     target_branch_id: input.branchId,
     target_customer_id: input.customerId,
+    operation_key: input.operationKey,
     build_title: input.title.trim(),
     build_notes: input.notes?.trim() ?? "",
     components_list: componentsList,

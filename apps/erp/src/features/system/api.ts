@@ -47,6 +47,20 @@ export const listBranches = async (): Promise<SystemBranch[]> => {
   }));
 };
 
+export async function saveSetupBranch(
+  organizationId: string,
+  branchId: string | null,
+  input: { code: string; name: string; phone: string },
+): Promise<SystemBranch> {
+  const values = { ...input, phone: input.phone || null };
+  const query = branchId
+    ? client().from("branches").update(values).eq("organization_id", organizationId).eq("id", branchId)
+    : client().from("branches").insert({ ...values, organization_id: organizationId });
+  const { data, error } = await query.select("id, code, name, phone, is_active").single();
+  if (error) throw new Error(mensajeError("No se pudo guardar la sucursal", error.message));
+  return data;
+}
+
 export const listSystemUsers = async (): Promise<SystemUser[]> => {
   const { data: perfiles, error: errorPerfiles } = await client()
     .from("profiles")
@@ -103,10 +117,7 @@ export const listSystemSettings = async (): Promise<SystemSetting[]> => {
   return (data ?? []).map((s) => ({
     key: s.key,
     branch_id: s.branch_id ?? null,
-    value: s.key === "navigation.module_profile" && s.value && typeof s.value === "object"
-      && !Array.isArray(s.value) && Array.isArray(s.value.visible)
-      ? { ...s.value, visible: s.value.visible.filter((id) => id !== "stock-counts") }
-      : s.value,
+    value: s.value,
     updated_at: s.updated_at,
   }));
 };
@@ -222,4 +233,205 @@ export const listRoleAssignmentAccess = async (
 export const assignProfileRole = async (profileId: string, roleId: string): Promise<void> => {
   const { error } = await client().rpc("assign_profile_role", { p_profile_id: profileId, p_role_id: roleId });
   if (error) throw new Error(mensajeError("No se pudo asignar el rol", error.message));
+};
+
+export interface OrganizationProfile {
+  id: string;
+  legal_name: string;
+  display_name: string;
+  tax_id: string | null;
+  timezone: string;
+  default_currency: string;
+}
+
+export interface OrganizationProfileUpdate {
+  legal_name: string;
+  display_name: string;
+  tax_id: string | null;
+  timezone: string;
+  default_currency: string;
+}
+
+export interface WorkshopChecklistItem {
+  key: string;
+  label: string;
+  required: boolean;
+}
+
+export interface WorkshopChecklistSummary {
+  id: string;
+  code: string;
+  kind: "intake" | "final";
+  name: string;
+  version: number;
+  items: WorkshopChecklistItem[];
+}
+
+export const getOrganizationProfile = async (): Promise<OrganizationProfile | null> => {
+  const { data, error } = await client()
+    .from("organizations")
+    .select("id, legal_name, display_name, tax_id, timezone, default_currency")
+    .limit(1)
+    .maybeSingle();
+  if (error) throw new Error(mensajeError("No se pudieron leer los datos del local", error.message));
+  if (!data) return null;
+  return {
+    id: data.id,
+    legal_name: data.legal_name,
+    display_name: data.display_name,
+    tax_id: data.tax_id ?? null,
+    timezone: data.timezone,
+    default_currency: data.default_currency,
+  };
+};
+
+export const updateOrganizationProfile = async (
+  organizationId: string,
+  payload: OrganizationProfileUpdate,
+): Promise<void> => {
+  const { error } = await client()
+    .from("organizations")
+    .update({
+      legal_name: payload.legal_name,
+      display_name: payload.display_name,
+      tax_id: payload.tax_id,
+      timezone: payload.timezone,
+      default_currency: payload.default_currency,
+    })
+    .eq("id", organizationId);
+  if (error) throw new Error(mensajeError("No se pudieron guardar los datos del local", error.message));
+};
+
+const parseChecklistDefinition = (raw: Json): WorkshopChecklistItem[] => {
+  if (!Array.isArray(raw)) return [];
+  const items: WorkshopChecklistItem[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const key = typeof entry.key === "string" ? entry.key : "";
+    const label = typeof entry.label === "string" ? entry.label : "";
+    if (!key || !label) continue;
+    items.push({ key, label, required: entry.required !== false });
+  }
+  return items;
+};
+
+export const listWorkshopChecklists = async (): Promise<WorkshopChecklistSummary[]> => {
+  const [templatesRes, versionsRes] = await Promise.all([
+    client()
+      .from("repair_test_templates")
+      .select("id, code, kind, name")
+      .eq("is_active", true)
+      .order("kind", { ascending: true })
+      .order("name", { ascending: true }),
+    client()
+      .from("repair_test_template_versions")
+      .select("template_id, version, definition")
+      .order("version", { ascending: false }),
+  ]);
+  if (templatesRes.error || versionsRes.error) {
+    throw new Error("No se pudieron leer los checklists de taller.");
+  }
+
+  const latestByTemplate = new Map<string, { version: number; definition: Json }>();
+  for (const row of versionsRes.data ?? []) {
+    if (!latestByTemplate.has(row.template_id)) {
+      latestByTemplate.set(row.template_id, { version: row.version, definition: row.definition });
+    }
+  }
+
+  return (templatesRes.data ?? []).map((template) => {
+    const latest = latestByTemplate.get(template.id);
+    return {
+      id: template.id,
+      code: template.code,
+      kind: template.kind,
+      name: template.name,
+      version: latest?.version ?? 1,
+      items: latest ? parseChecklistDefinition(latest.definition) : [],
+    };
+  });
+};
+
+export interface EditableRole {
+  id: string;
+  code?: string;
+  name: string;
+  is_system: boolean;
+}
+
+export interface RoleEditorPermission {
+  id: string;
+  code: string;
+  module: string;
+  name: string;
+  description: string | null;
+  is_sensitive?: boolean;
+}
+
+export interface RoleEditorLink {
+  role_id: string;
+  permission_id: string;
+}
+
+export interface RoleEditorData {
+  roles: EditableRole[];
+  permissions: RoleEditorPermission[];
+  links: RoleEditorLink[];
+  isOwner?: boolean;
+  globalPermissions: string[];
+}
+
+export const roleEditorQueryKey = (organizationId: string | null) =>
+  ["role-editor", organizationId] as const;
+
+export const listRoleEditorData = async (): Promise<RoleEditorData> => {
+  const { data: { session } } = await client().auth.getSession();
+  const [roles, permissions, links, assignments] = await Promise.all([
+    client().from("roles").select("id, code, name, is_system").eq("is_active", true).order("name"),
+    client()
+      .from("permissions")
+      .select("id, code, module, name, description, is_sensitive")
+      .eq("is_active", true)
+      .order("module")
+      .order("name"),
+    client().from("role_permissions").select("role_id, permission_id").eq("is_active", true),
+    session?.user.id
+      ? client().from("profile_roles").select("role_id, valid_from, valid_until").eq("profile_id", session.user.id)
+        .is("branch_id", null)
+      : Promise.resolve({ data: [], error: null }),
+  ]);
+  if (roles.error || permissions.error || links.error || assignments.error) {
+    throw new Error("No se pudieron cargar los permisos.");
+  }
+  const checks = await Promise.all((permissions.data ?? []).map(async ({ code }) => {
+    const result = await client().rpc("has_permission", { permission_code: code });
+    if (result.error) throw new Error("No se pudieron comprobar los permisos globales.");
+    return result.data ? code : null;
+  }));
+  return {
+    roles: roles.data ?? [],
+    permissions: permissions.data ?? [],
+    links: links.data ?? [],
+    globalPermissions: checks.filter((code): code is string => code !== null),
+    isOwner: (assignments.data ?? []).some((assignment) => {
+      const now = Date.now();
+      return Date.parse(assignment.valid_from) <= now
+        && (!assignment.valid_until || Date.parse(assignment.valid_until) > now)
+        && roles.data?.some((role) => role.id === assignment.role_id && role.code === "owner" && role.is_system);
+    }),
+  };
+};
+
+export const saveCustomRole = async (
+  id: string | null,
+  name: string,
+  permissions: string[],
+): Promise<string> => {
+  const { data, error } = await client().rpc("save_custom_role", {
+    p_role_id: id,
+    p_name: name,
+    p_permissions: permissions,
+  });
+  if (error) throw new Error(mensajeError("No se pudo guardar el rol", error.message));
+  return data;
 };

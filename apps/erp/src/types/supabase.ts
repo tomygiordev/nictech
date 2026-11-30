@@ -12,6 +12,18 @@ export type Database = {
   __InternalSupabase: {
     PostgrestVersion: "14.18"
   }
+  public: {
+    Tables: { [_ in never]: never }
+    Views: { [_ in never]: never }
+    Functions: {
+      register_repair_private_media: {
+        Args: { upload_token: string; file_slot: number; client_filename: string; mime_type: string; byte_size: number; sha256_digest: string }
+        Returns: string
+      }
+    }
+    Enums: { [_ in never]: never }
+    CompositeTypes: { [_ in never]: never }
+  }
   erp: {
     Tables: {
       account_reconciliations: {
@@ -1714,6 +1726,7 @@ export type Database = {
       }
       customers: {
         Row: {
+          birth_date: string | null
           code: string
           created_at: string
           created_by: string | null
@@ -1730,6 +1743,7 @@ export type Database = {
           whatsapp_phone: string | null
         }
         Insert: {
+          birth_date?: string | null
           code: string
           created_at?: string
           created_by?: string | null
@@ -1746,6 +1760,7 @@ export type Database = {
           whatsapp_phone?: string | null
         }
         Update: {
+          birth_date?: string | null
           code?: string
           created_at?: string
           created_by?: string | null
@@ -7486,6 +7501,12 @@ export type Database = {
           },
         ]
       }
+      repair_due_date_events: {
+        Row: { id: string; event_sequence: number; organization_id: string; branch_id: string; repair_order_id: string; due_at: string | null; reason: string; occurred_at: string; actor_id: string | null }
+        Insert: { id?: string; event_sequence?: never; organization_id: string; branch_id: string; repair_order_id: string; due_at?: string | null; reason: string; occurred_at?: string; actor_id?: string | null }
+        Update: { id?: string; event_sequence?: never; organization_id?: string; branch_id?: string; repair_order_id?: string; due_at?: string | null; reason?: string; occurred_at?: string; actor_id?: string | null }
+        Relationships: [{ foreignKeyName: "repair_due_date_order_fk"; columns: ["repair_order_id", "organization_id", "branch_id"]; isOneToOne: false; referencedRelation: "repair_orders"; referencedColumns: ["id", "organization_id", "branch_id"] }]
+      }
       repair_assignment_events: {
         Row: {
           actor_id: string | null
@@ -13078,6 +13099,10 @@ export type Database = {
       }
       repair_orders_overview: {
         Row: {
+          assigned_profile_id: string | null
+          assigned_name: string | null
+          due_at: string | null
+          has_credentials: boolean | null
           active_parts_count: number | null
           branch_id: string | null
           brand_snapshot: string | null
@@ -13365,6 +13390,94 @@ export type Database = {
       }
     }
     Functions: {
+      record_sale_partial_delivery: {
+        Args: { target_sale_id: string; lines: Json; operation_key: string; notes?: string | null }; Returns: string
+      }
+      get_sale_delivery_status: { Args: { target_sale_id: string }; Returns: Json }
+
+      report_quotes: {
+        Args: { p_from: string; p_to: string; p_branch_id: string | null; p_category_id: string | null }; Returns: Json
+      }
+      report_workshop: {
+        Args: { p_from: string; p_to: string; p_branch_id: string | null; p_category_id: string | null }; Returns: Json
+      }
+
+      report_birthdays: {
+        Args: { p_from: string; p_to: string; p_branch_id: string | null; p_category_id: string | null }; Returns: Json
+      }
+      create_customer_with_birth_date: {
+        Args: {
+          new_kind: Database["erp"]["Enums"]["party_kind"]; new_display_name: string; new_legal_name?: string;
+          new_email?: string; new_phone?: string; new_tax_id?: string; new_identity_document?: string;
+          new_address?: Json; new_internal_notes?: string; new_birth_date?: string;
+        }; Returns: string
+      }
+
+      report_purchases: {
+        Args: { p_from: string; p_to: string; p_branch_id: string | null; p_category_id: string | null }; Returns: Json
+      }
+      report_supplier_payments: {
+        Args: { p_from: string; p_to: string; p_branch_id: string | null; p_category_id: string | null }; Returns: Json
+      }
+      report_cash_flow: {
+        Args: { p_from: string; p_to: string; p_branch_id: string | null; p_category_id: string | null }; Returns: Json
+      }
+      report_profitability: {
+        Args: { p_from: string; p_to: string; p_branch_id: string | null; p_category_id: string | null }; Returns: Json
+      }
+      report_monthly_comparison: {
+        Args: { p_from: string; p_to: string; p_branch_id: string | null; p_category_id: string | null }; Returns: Json
+      }
+      report_shipping: {
+        Args: { p_from: string; p_to: string; p_branch_id: string | null; p_category_id: string | null }; Returns: Json
+      }
+      report_income_statement: {
+        Args: { p_from: string; p_to: string; p_branch_id: string | null; p_category_id: string | null }; Returns: Json
+      }
+      report_cash: {
+        Args: { p_from: string; p_to: string; p_branch_id: string | null; p_category_id: string | null }; Returns: Json
+      }
+      report_stock: { Args: { p_from: string; p_to: string; p_branch_id: string | null; p_category_id: string | null }; Returns: Json }
+      report_sales: { Args: { p_from: string; p_to: string; p_branch_id: string | null; p_category_id: string | null }; Returns: Json }
+      import_setup_row: {
+        Args: { p_organization_id: string; p_kind: string; p_operation_key: string; p_payload: Json }
+        Returns: boolean
+      }
+      reset_organization_operational_data: {
+        Args: { p_confirmation_phrase: string; p_operation_reason: string; p_challenge_token: string }
+        Returns: Json
+      }
+      issue_data_reset_challenge: { Args: Record<string, never>; Returns: string }
+      get_reset_web_publication_paused: { Args: Record<string, never>; Returns: boolean }
+      resume_reset_web_publication: { Args: Record<string, never>; Returns: undefined }
+      list_reset_pending_storefront_orders: { Args: Record<string, never>; Returns: { id: string; created_at: string }[] }
+      cancel_reset_pending_storefront_order: { Args: { p_order: string; p_confirmed: boolean }; Returns: undefined }
+      list_payment_methods_settings: {
+        Args: Record<string, never>
+        Returns: {
+          id: string; name: string; code: string; settlement_kind: string; is_active: boolean; is_online_integration: boolean;
+        }[]
+      }
+      create_payment_method_setting: { Args: { p_code: string; p_name: string; p_kind: string }; Returns: string }
+      set_payment_method_setting_active: { Args: { p_id: string; p_active: boolean }; Returns: undefined }
+      report_product_ranking: {
+        Args: { p_from: string; p_to: string; p_branch_id: string | null; p_category_id: string | null }; Returns: Json
+      }
+      report_collections: {
+        Args: { p_from: string; p_to: string; p_branch_id: string | null; p_category_id: string | null }; Returns: Json
+      }
+      list_commercial_quotes_page: {
+        Args: { p_page_size: number; p_cursor_created_at?: string | null; p_cursor_id?: string | null }
+        Returns: Json
+      }
+      record_commercial_quote_decision: {
+        Args: { target_quote_id: string; decision: string; decision_notes: string | null; operation_key: string }
+        Returns: string
+      }
+      list_commercial_sales_payment_methods: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
       activate_storefront_bridge: {
         Args: { p_organization_id: string }
         Returns: number
@@ -13439,15 +13552,19 @@ export type Database = {
         }
         Returns: string
       }
+      save_custom_role: { Args: { p_role_id: string | null; p_name: string; p_permissions: string[] }; Returns: string }
       assign_profile_role: {
         Args: { p_profile_id: string; p_role_id: string }
         Returns: undefined
       }
+      set_repair_due_date: { Args: { target_repair_order_id: string; due_at: string | null; operation_key: string; operation_reason: string }; Returns: string }
+      list_repair_assignable_profiles: { Args: never; Returns: { id: string; display_name: string }[] }
+      list_repair_media: { Args: { target_repair_order_id: string }; Returns: { id: string; object_path: string; mime_type: string; byte_size: number; client_filename: string; recorded_at: string }[] }
       assign_repair_order: {
         Args: {
           operation_key: string
           operation_reason: string
-          target_profile_id: string
+          target_profile_id: string | null
           target_repair_order_id: string
         }
         Returns: string
@@ -13767,7 +13884,8 @@ export type Database = {
           build_notes: string
           build_title: string
           components_list: Json
-          operation_reason?: string
+          operation_reason: string
+          operation_key: string
           target_branch_id: string
           target_customer_id: string
         }
@@ -13915,11 +14033,13 @@ export type Database = {
           operation_reason: string
           payment_lines?: Json
           sale_currency: string
+          shipping_charged_ars?: number
+          shipping_cost_ars?: number
           target_branch_id: string
           target_customer_id: string
           target_exchange_snapshot_id: string
           target_invoice_kind: string
-          target_reservation_batch_id?: string
+          target_reservation_batch_id?: string | null
         }
         Returns: Json
       }
@@ -14078,6 +14198,10 @@ export type Database = {
         Returns: Json
       }
       get_current_erp_context: { Args: never; Returns: Json }
+      get_quote_exchange_snapshot: {
+        Args: { target_repair_order_id: string; quote_currency: string }
+        Returns: string | null
+      }
       get_customer_equipment_identifiers: {
         Args: { target_equipment_id: string }
         Returns: {
@@ -14776,6 +14900,7 @@ export type Database = {
         Args: {
           operation_key: string
           operation_reason: string
+          p_installment_count?: number
           payment_amount: number
           payment_currency: string
           provider_reference?: string
@@ -15731,4 +15856,3 @@ export const Constants = {
     },
   },
 } as const
-

@@ -160,7 +160,7 @@ export const AUDIT_TABLE_LABELS: Record<string, string> = {
   repair_credentials: "Credenciales de equipos en reparación",
   repair_deliveries: "Entregas de equipos reparados",
   repair_label_events: "Etiquetas de taller",
-  repair_labor_facts: "Mano de obra de reparaciones",
+  repair_labor_facts: "Trabajos de reparaciones",
   repair_media_upload_tokens: "Autorizaciones para adjuntar archivos de reparación",
   repair_notes: "Notas de reparación",
   repair_orders: "Órdenes de reparación",

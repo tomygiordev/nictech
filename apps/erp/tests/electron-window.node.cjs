@@ -210,7 +210,7 @@ test("native events publish their new state before Windows getters catch up", as
 
 test("manual allowlist and http links survive while arbitrary file and script URLs stay blocked", async () => {
   const { window, handlers, trustedEvent, externalLinks, openedPaths } = await bootMain();
-  const manualUrl = pathToFileURL(path.resolve(electronDirectory, "../dist/Manual_Operativo_ERP_NicTech.pdf")).href;
+  const manualUrl = pathToFileURL(path.resolve(electronDirectory, "../dist/Manual_Operativo_ERP_Nictech.pdf")).href;
   assert.equal(window.openHandler({ url: manualUrl }).action, "deny");
   assert.equal(openedPaths.length, 1);
   for (const url of ["file:///C:/secret.pdf", "javascript:alert(1)", "mailto:test@example.com", "invalid"]) {

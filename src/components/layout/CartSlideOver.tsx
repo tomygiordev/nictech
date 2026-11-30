@@ -13,6 +13,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { useCart } from '@/contexts/CartContext';
+import { shouldShowLowStockWarning } from '@/lib/web-stock-display';
 import { toast } from 'sonner';
 
 export const CartSlideOver = () => {
@@ -34,10 +35,10 @@ export const CartSlideOver = () => {
     hasValidatedOpenRef.current = true;
     validateCart().then(({ removedItems, adjustedItems }) => {
       if (removedItems.length > 0) {
-        toast.error(`Productos sin stock removidos: ${removedItems.join(', ')}`);
+        toast.error(`Productos no disponibles retirados: ${removedItems.join(', ')}`);
       }
       if (adjustedItems.length > 0) {
-        toast.info(`Stock ajustado para: ${adjustedItems.join(', ')}`);
+        toast.info(`Precio actualizado para: ${adjustedItems.join(', ')}`);
       }
     });
   }, [isOpen, items.length, validateCart]);
@@ -111,10 +112,10 @@ export const CartSlideOver = () => {
                         <p className="text-xs text-muted-foreground">Color: {item.variant.color}</p>
                       )}
                       <p className="text-primary font-semibold mt-1">
-                        $ {item.price.toLocaleString('es-AR', { maximumFractionDigits: 0 })}
+                        $ {item.price.toLocaleString('es-AR', { maximumFractionDigits: 2 })}
                       </p>
                       {/* Low stock warning */}
-                      {item.maxStock <= 3 && item.maxStock > 0 && (
+                      {!isValidating && shouldShowLowStockWarning(item.maxStock, item.stockDisplayMode ?? 'availability') && (
                         <p className="text-xs text-amber-600 flex items-center gap-1 mt-0.5">
                           <AlertTriangle className="h-3.5 w-3.5" />
                           ¡Quedan solo {item.maxStock}!
@@ -138,7 +139,7 @@ export const CartSlideOver = () => {
                           size="icon"
                           className="h-8 w-8"
                           onClick={() => updateQuantity(item.id, item.quantity + 1, item.variant?.id)}
-                          disabled={item.quantity >= item.maxStock}
+                          disabled={item.maxStock !== null && item.quantity >= item.maxStock}
                           aria-label="Aumentar cantidad"
                         >
                           <Plus className="h-4 w-4" />

@@ -32,6 +32,9 @@ import { formatCurrency, formatDate } from "../../lib/formatters";
 import { toUserMessage } from "../../lib/errors";
 import { supabase } from "../../lib/supabase";
 import { useErpAuth } from "../../auth/ErpAuthContext";
+import { DirectPurchaseModal } from "./DirectPurchaseModal";
+import { emptySupplier, supplierSchema, type SupplierValues } from "./supplierSchema";
+import type { Json } from "../../types/supabase";
 
 export interface DbPoLine {
   id: string;
@@ -79,6 +82,13 @@ export interface SupplierItem {
   terms: string;
   balanceArs: number;
   contact: string;
+  taxCondition: SupplierValues["taxCondition"];
+  phone: string;
+  email: string;
+  address: string;
+  notes: string;
+  termsDays: number;
+  rawAddress: Record<string, Json | undefined>;
 }
 
 export interface ProductOption {
@@ -91,6 +101,8 @@ export interface ProductOption {
 export interface PurchasesWorkspaceProps {
   activeModuleId?: "purchases" | "suppliers";
   onSelectModule?: (id: ErpModuleId) => void;
+  initialDirectPurchase?: boolean;
+  onDirectPurchaseHandled?: () => void;
 }
 
 const poLinesSchema = z.array(z.object({
@@ -145,15 +157,6 @@ const receiptSchema = z.object({
   invoiceNumber: z.string().trim().max(80, "La referencia no puede superar 80 caracteres."),
 });
 
-const supplierSchema = z.object({
-  name: z.string().trim().min(2, "Ingresá al menos 2 caracteres.").max(160, "El nombre no puede superar 160 caracteres."),
-  taxId: z.string().trim().max(32, "El CUIT no puede superar 32 caracteres."),
-  category: z.string().trim().max(120, "El rubro no puede superar 120 caracteres."),
-  termsDays: z.coerce.number({ invalid_type_error: "Ingresá una cantidad de días válida." })
-    .int("Ingresá un número entero de días.").min(0, "Ingresá cero días o más.").max(3650, "El plazo no puede superar 3650 días."),
-  contact: z.string().trim().max(160, "El contacto no puede superar 160 caracteres."),
-});
-
 const supplierPaymentSchema = z.object({
   payableId: z.string().uuid("Seleccioná una deuda válida."),
   paymentMethodId: z.string().uuid("Seleccioná un medio de pago válido."),
@@ -188,7 +191,6 @@ const nullableRpcString = (value: string | null): string => value as string;
 type PoValues = z.infer<typeof poSchema>;
 type PurchaseModal = "order" | "approval" | "receipt" | "supplier" | "supplierDetails" | "payment" | "reversal";
 type ReceiptValues = z.infer<typeof receiptSchema>;
-type SupplierValues = z.infer<typeof supplierSchema>;
 type SupplierPaymentValues = z.infer<typeof supplierPaymentSchema>;
 type SupplierPaymentReversalValues = z.infer<typeof supplierPaymentReversalSchema>;
 
@@ -235,6 +237,8 @@ interface SupplierPaymentHistoryItem {
 export const PurchasesWorkspace: React.FC<PurchasesWorkspaceProps> = ({
   activeModuleId = "purchases",
   onSelectModule,
+  initialDirectPurchase = false,
+  onDirectPurchaseHandled,
 }) => {
   const { organizationId, hasPermission } = useErpAuth();
   const [search, setSearch] = useState("");
@@ -255,10 +259,22 @@ export const PurchasesWorkspace: React.FC<PurchasesWorkspaceProps> = ({
   const renderModalError = (modal: PurchaseModal) => <FormError message={modalErrors[modal] ?? null} />;
 
   // Modal states
+  const canManagePurchases = hasPermission("purchases.manage");
+  const canManageSuppliers = hasPermission("suppliers.manage");
+  const canDirectPurchase = ["purchases.manage", "purchases.approve", "stock.move", "costs.manage"]
+    .every((code) => hasPermission(code));
   const [isPoModalOpen, setIsPoModalOpen] = useState(false);
+  const [isDirectPurchaseOpen, setIsDirectPurchaseOpen] = useState(false);
+  useEffect(() => {
+    if (!initialDirectPurchase) return;
+    if (canDirectPurchase) setIsDirectPurchaseOpen(true);
+    onDirectPurchaseHandled?.();
+  }, [canDirectPurchase, initialDirectPurchase, onDirectPurchaseHandled]);
   const [approvalTarget, setApprovalTarget] = useState<DbPurchaseOrder | null>(null);
   const [approvingPo, setApprovingPo] = useState(false);
   const [isSupModalOpen, setIsSupModalOpen] = useState(false);
+  const [editingSupplier, setEditingSupplier] = useState<SupplierItem | null>(null);
+  const [deactivateSupplier, setDeactivateSupplier] = useState<SupplierItem | null>(null);
   const [isReceiptModalOpen, setIsReceiptModalOpen] = useState(false);
   const [receiptTargetPo, setReceiptTargetPo] = useState<DbPurchaseOrder | null>(null);
   const [receiptQuantities, setReceiptQuantities] = useState<Record<string, number>>({});
@@ -308,13 +324,7 @@ export const PurchasesWorkspace: React.FC<PurchasesWorkspaceProps> = ({
   });
   const supplierForm = useForm<SupplierValues>({
     resolver: zodResolver(supplierSchema),
-    defaultValues: {
-      name: "",
-      taxId: "",
-      category: "Accesorios & Fundas",
-      termsDays: 30,
-      contact: "",
-    },
+    defaultValues: emptySupplier,
   });
   const supplierPaymentForm = useForm<SupplierPaymentValues>({
     resolver: zodResolver(supplierPaymentSchema),
@@ -345,7 +355,8 @@ export const PurchasesWorkspace: React.FC<PurchasesWorkspaceProps> = ({
     try {
       const { data, error: dbErr } = await supabase
         .from("suppliers")
-        .select("id, code, display_name, legal_name, tax_id, email, phone, notes, payment_terms_days, is_active, created_at")
+        .select(`id, code, display_name, legal_name, tax_id, tax_condition, contact_name, category, address,
+          email, phone, notes, payment_terms_days, is_active, created_at`)
         .eq("organization_id", organizationId)
         .eq("is_active", true)
         .order("created_at", { ascending: false });
@@ -370,10 +381,16 @@ export const PurchasesWorkspace: React.FC<PurchasesWorkspaceProps> = ({
         id: s.id,
         name: s.display_name,
         cuit: s.tax_id || "—",
-        category: s.notes || "General",
+        category: s.category || "General",
         terms: s.payment_terms_days ? `${s.payment_terms_days} días` : "Contado",
         balanceArs: debtMap[s.id] || 0,
-        contact: s.email || s.phone || "—",
+        contact: s.contact_name || "",
+        taxCondition: supplierSchema.shape.taxCondition.safeParse(s.tax_condition ?? "").success
+          ? (s.tax_condition ?? "") as SupplierValues["taxCondition"] : "",
+        phone: s.phone || "", email: s.email || "", notes: s.notes || "", termsDays: s.payment_terms_days,
+        address: s.address && typeof s.address === "object" && !Array.isArray(s.address)
+          && typeof s.address.line === "string" ? s.address.line : "",
+        rawAddress: s.address && typeof s.address === "object" && !Array.isArray(s.address) ? s.address : {},
       }));
       setSuppliers(mapped);
     } catch (err) {
@@ -675,31 +692,53 @@ export const PurchasesWorkspace: React.FC<PurchasesWorkspaceProps> = ({
       setModalError("supplier", null);
 
       const code = `SUP-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
-      const normalizedContact = values.contact.trim();
-
-      const { error: insertErr } = await supabase.from("suppliers").insert({
-        organization_id: organizationId,
-        code,
+      const payload = {
         display_name: values.name,
-        tax_id: values.taxId || null,
-        notes: values.category || null,
+        tax_id: values.taxId.replace(/-/g, "") || null,
+        tax_condition: values.taxCondition || null,
+        category: values.category || null,
+        contact_name: values.contact || null,
+        notes: values.notes || null,
         payment_terms_days: values.termsDays,
-        email: normalizedContact.includes("@") ? normalizedContact : null,
-        phone: !normalizedContact.includes("@") && normalizedContact ? normalizedContact : null,
-        is_active: true,
-      });
+        email: values.email || null,
+        phone: values.phone || null,
+        address: { ...editingSupplier?.rawAddress, line: values.address },
+      };
+      const { error: insertErr } = editingSupplier
+        ? await supabase.from("suppliers").update(payload).eq("organization_id", organizationId).eq("id", editingSupplier.id)
+          .select("id").single()
+        : await supabase.from("suppliers").insert({ ...payload, organization_id: organizationId, code, is_active: true });
 
       if (insertErr) throw insertErr;
 
       setFeedback({
         type: "success",
-        message: `Proveedor registrado: ${values.name}.`,
+        message: `Proveedor ${editingSupplier ? "actualizado" : "registrado"}: ${values.name}.`,
       });
       setIsSupModalOpen(false);
+      setEditingSupplier(null);
       supplierForm.reset();
       await fetchSuppliers();
     } catch (err) {
       setModalError("supplier", toUserMessage(err, "No se pudo registrar el proveedor."));
+    } finally {
+      setSavingSupplier(false);
+    }
+  };
+
+  const handleDeactivateSupplier = async () => {
+    if (!deactivateSupplier || !organizationId || savingSupplier) return;
+    setSavingSupplier(true);
+    try {
+      const result = await supabase.from("suppliers").update({ is_active: false })
+        .eq("organization_id", organizationId).eq("id", deactivateSupplier.id).select("id").single();
+      if (result.error) throw result.error;
+      setDeactivateSupplier(null);
+      setFeedback({ type: "success", message: "Proveedor dado de baja." });
+      await fetchSuppliers();
+    } catch (err) {
+      setDeactivateSupplier(null);
+      setError(toUserMessage(err, "No se pudo dar de baja el proveedor."));
     } finally {
       setSavingSupplier(false);
     }
@@ -1053,13 +1092,26 @@ export const PurchasesWorkspace: React.FC<PurchasesWorkspaceProps> = ({
                 />
               </div>
 
-              <button
-                type="button"
-                className="btn-primary"
-                onClick={openPoModal}
-              >
-                <Plus size={16} /> Nueva orden de compra
-              </button>
+              {canManagePurchases && (
+                <>
+                  {canDirectPurchase && (
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      onClick={() => setIsDirectPurchaseOpen(true)}
+                    >
+                      Registrar compra
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    onClick={openPoModal}
+                  >
+                    <Plus size={16} /> Nueva orden de compra
+                  </button>
+                </>
+              )}
             </div>
           </div>
 
@@ -1236,17 +1288,20 @@ export const PurchasesWorkspace: React.FC<PurchasesWorkspaceProps> = ({
                 />
               </div>
 
-              <button
-                type="button"
-                className="btn-primary"
-                onClick={() => {
-                  setModalError("supplier", null);
-                  supplierForm.clearErrors();
-                  setIsSupModalOpen(true);
-                }}
-              >
-                <Plus size={16} /> Nuevo proveedor
-              </button>
+              {canManageSuppliers && (
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => {
+                    setModalError("supplier", null);
+                    setEditingSupplier(null);
+                    supplierForm.reset(emptySupplier);
+                    setIsSupModalOpen(true);
+                  }}
+                >
+                  <Plus size={16} /> Nuevo proveedor
+                </button>
+              )}
             </div>
           </div>
 
@@ -1300,6 +1355,17 @@ export const PurchasesWorkspace: React.FC<PurchasesWorkspaceProps> = ({
                           >
                             <Eye size={12} /> Ficha
                           </button>
+                          {hasPermission("suppliers.manage") && <>
+                            <button type="button" className="pag-btn" onClick={() => {
+                              setEditingSupplier(sup);
+                              supplierForm.reset({ name: sup.name, taxId: sup.cuit === "—" ? "" : sup.cuit,
+                                taxCondition: sup.taxCondition, category: sup.category === "General" ? "" : sup.category,
+                                termsDays: sup.termsDays, contact: sup.contact, phone: sup.phone, email: sup.email,
+                                address: sup.address, notes: sup.notes });
+                              setModalError("supplier", null); setIsSupModalOpen(true);
+                            }}>Editar</button>
+                            <button type="button" className="pag-btn" onClick={() => setDeactivateSupplier(sup)}>Dar de baja</button>
+                          </>}
                         </td>
                       </tr>
                     ))
@@ -1310,6 +1376,12 @@ export const PurchasesWorkspace: React.FC<PurchasesWorkspaceProps> = ({
         </div>
       )}
 
+      {isDirectPurchaseOpen && <DirectPurchaseModal isOpen onClose={() => setIsDirectPurchaseOpen(false)}
+        suppliers={suppliers} branches={branches} locations={locations} onSuccess={() => {
+          setIsDirectPurchaseOpen(false);
+          setFeedback({ type: "success", message: "Compra registrada y recibida." });
+          void fetchPurchases(); void fetchSuppliers();
+        }} />}
       <Modal
         isOpen={isPoModalOpen}
         onClose={closePoModal}
@@ -1619,7 +1691,7 @@ export const PurchasesWorkspace: React.FC<PurchasesWorkspaceProps> = ({
         onClose={() => {
           if (!savingSupplier) setIsSupModalOpen(false);
         }}
-        title="Registrar proveedor"
+        title={editingSupplier ? "Editar proveedor" : "Registrar proveedor"}
         subtitle="Cargá los datos comerciales y de contacto del proveedor."
         icon={Building}
         maxWidth="520px"
@@ -1664,17 +1736,31 @@ export const PurchasesWorkspace: React.FC<PurchasesWorkspaceProps> = ({
             </Field>
           </div>
 
-          <Field label="Correo o teléfono" error={supplierForm.formState.errors.contact?.message}>
+          <Field label="Contacto" error={supplierForm.formState.errors.contact?.message}>
             {(a11y) => (
               <input
                 {...a11y}
                 type="text"
-                placeholder="Ej: ventas@proveedortech.com"
                 className="erp-form-input"
                 {...supplierForm.register("contact")}
               />
             )}
           </Field>
+
+          <Field label="Condición IVA" error={supplierForm.formState.errors.taxCondition?.message}>{(a) =>
+            <select {...a} className="erp-form-input" {...supplierForm.register("taxCondition")}>
+              <option value="">Sin especificar</option><option value="responsable_inscripto">Responsable inscripto</option>
+              <option value="monotributista">Monotributista</option><option value="exento">Exento</option>
+              <option value="consumidor_final">Consumidor final</option><option value="no_categorizado">No categorizado</option>
+            </select>}</Field>
+          <Field label="Teléfono" error={supplierForm.formState.errors.phone?.message}>{(a) =>
+            <input {...a} className="erp-form-input" {...supplierForm.register("phone")} />}</Field>
+          <Field label="Email" error={supplierForm.formState.errors.email?.message}>{(a) =>
+            <input {...a} type="email" className="erp-form-input" {...supplierForm.register("email")} />}</Field>
+          <Field label="Dirección" error={supplierForm.formState.errors.address?.message}>{(a) =>
+            <input {...a} className="erp-form-input" {...supplierForm.register("address")} />}</Field>
+          <Field label="Notas" error={supplierForm.formState.errors.notes?.message}>{(a) =>
+            <textarea {...a} className="erp-form-input" {...supplierForm.register("notes")} />}</Field>
 
           <Field label="Rubro" error={supplierForm.formState.errors.category?.message}>
             {(a11y) => (
@@ -1690,6 +1776,11 @@ export const PurchasesWorkspace: React.FC<PurchasesWorkspaceProps> = ({
           </div>
         </form>
       </Modal>
+
+      <ConfirmDialog isOpen={!!deactivateSupplier} onCancel={() => setDeactivateSupplier(null)}
+        onConfirm={() => void handleDeactivateSupplier()} title="Dar de baja proveedor"
+        message={`¿Querés dar de baja a ${deactivateSupplier?.name ?? "este proveedor"}? El historial se conserva.`}
+        confirmLabel="Dar de baja" isPending={savingSupplier} />
 
       {/* Modal: View Supplier Details */}
       <Modal
@@ -1740,6 +1831,20 @@ export const PurchasesWorkspace: React.FC<PurchasesWorkspaceProps> = ({
               </strong>
             </div>
 
+            <div>
+              <p>Condición IVA: {selectedSupplierInfo.taxCondition || "Sin especificar"}</p>
+              <p>Teléfono: {selectedSupplierInfo.phone || "—"} · Email: {selectedSupplierInfo.email || "—"}</p>
+              <p>Dirección: {selectedSupplierInfo.address || "—"}</p>
+              <p>Notas: {selectedSupplierInfo.notes || "—"}</p>
+            </div>
+
+            <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+              <span className="stat-label">Historial de compras:</span>
+              {purchases.filter((order) => order.supplier_id === selectedSupplierInfo.id).length === 0
+                ? <span>Sin compras registradas.</span>
+                : purchases.filter((order) => order.supplier_id === selectedSupplierInfo.id).map((order) =>
+                  <div key={order.id}>{formatDate(order.ordered_at)} · {order.reason} · {formatApprovalTotal(order)}</div>)}
+            </div>
             <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
               <span className="stat-label">Historial de pagos:</span>
               {loadingSupplierPaymentHistory ? (

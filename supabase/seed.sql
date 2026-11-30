@@ -322,7 +322,6 @@ where permission.code = any (array[
   'customers.view',
   'customers.manage',
   'quotes.view',
-  'quotes.manage',
   'repairs.view',
   'pricing.view',
   'documents.view',
@@ -352,6 +351,7 @@ where permission.code = any (array[
   'stock.move',
   'customers.view',
   'quotes.view',
+  'quotes.manage',
   'repairs.view',
   'repairs.manage',
   'repair_tests.view',
@@ -363,6 +363,16 @@ where permission.code = any (array[
   'documents.view',
   'locations.view'
 ])
+on conflict (role_id, permission_id) do update
+set is_active = true,
+    updated_at = now();
+
+insert into erp.role_permissions (organization_id, role_id, permission_id)
+select role.organization_id, role.id, permission.id
+from erp.roles role
+cross join erp.permissions permission
+where role.code in ('admin', 'administrator')
+  and permission.code in ('quotes.view', 'quotes.manage')
 on conflict (role_id, permission_id) do update
 set is_active = true,
     updated_at = now();

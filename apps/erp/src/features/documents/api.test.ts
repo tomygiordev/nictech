@@ -28,6 +28,9 @@ describe("document sale receipt response", () => {
         currency_code: "ARS",
         occurred_at: "2026-09-22T12:00:00Z",
         reversed: true,
+        installment_count: 3,
+        surcharge_percent: "0",
+        surcharge_amount: "0",
       }],
       lines: [{
         description: "Producto de prueba",
@@ -47,6 +50,7 @@ describe("document sale receipt response", () => {
     expect(receipt.payment_state).toBe("refunded");
     expect(receipt.branch_name).toBe("Sucursal centro");
     expect(receipt.payments[0]?.reversed).toBe(true);
+    expect(receipt.payments[0]?.installment_count).toBe(3);
   });
 
   it("rejects receipts that claim provider-authorized invoice kinds", () => {

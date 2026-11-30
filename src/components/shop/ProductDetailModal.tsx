@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -9,10 +9,15 @@ import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { buildProductGallery } from '@/lib/product-gallery';
 import { productWhatsAppUrl } from '@/lib/product-url';
-import { storefrontSupabase } from '@/integrations/supabase/types.extensions';
+import { fetchStorefrontVariantDisplay, type StorefrontVariantDisplay } from '@/lib/storefront-display-api';
 import { getVariantColor, isLightColor } from '@/lib/colors';
-import { calculateOriginalUsdPrice, hasValidDiscount } from '@/lib/pricing';
+import { hasValidDiscount } from '@/lib/pricing';
 import { resolveDisplayPrice, type StorefrontPromotionPrice } from '@/lib/promo-pricing';
+import {
+    formatDetailStockLabel,
+    formatVariantSwatchTitle,
+    type StockDisplayMode,
+} from '@/lib/web-stock-display';
 import { formatInstallmentsLabel, formatPromoEndLabel } from '@/lib/promo-display';
 import { STOREFRONT_INSTALLMENTS } from '@/config/storefront-offers';
 
@@ -26,7 +31,11 @@ interface Product {
     legacy_original_price?: number | null;
     sale_expires_at?: string | null;
     legacy_sale_expires_at?: string | null;
-    stock: number;
+    displayStock?: number | null;
+    isAvailable?: boolean;
+    isPurchasable?: boolean;
+    stockDisplayMode?: StockDisplayMode;
+    isFeatured?: boolean;
     image_url: string | null;
     additional_images: string[] | null;
     description: string | null;
@@ -41,69 +50,56 @@ interface ProductDetailModalProps {
     isOpen: boolean;
     onClose: () => void;
     promotionIndex?: ReadonlyMap<string, StorefrontPromotionPrice> | null;
+    stockDisplayMode?: StockDisplayMode;
 }
 
 
-export const ProductDetailModal = ({ product, isOpen, onClose, promotionIndex }: ProductDetailModalProps) => {
+export const ProductDetailModal = ({
+    product,
+    isOpen,
+    onClose,
+    promotionIndex,
+    stockDisplayMode,
+}: ProductDetailModalProps) => {
     const { addToCart } = useCart();
 
-    const [variants, setVariants] = useState<{ id: string, color: string, stock: number, image_url: string | null, price?: number | null }[]>([]);
-    const [selectedVariant, setSelectedVariant] = useState<{ id: string, color: string, stock: number, image_url: string | null, price?: number | null } | null>(null);
+    const [variantRows, setVariantRows] = useState<StorefrontVariantDisplay[]>([]);
+    const productId = product?.id;
+    const variants = useMemo(() => variantRows.filter(v => v.product_id === productId), [variantRows, productId]);
+    const [selectedVariantId, setSelectedVariantId] = useState<string | null>(null);
+    const selectedVariant = variants.find(v => v.variant_id === selectedVariantId);
 
-    const [images, setImages] = useState<string[]>([]);
-
-    useEffect(() => {
-        if (!product) return;
-
-        setVariants([]);
-        setSelectedVariant(null);
-        api?.scrollTo(0);
-        setCurrentImageIndex(0);
-
-        setImages(buildProductGallery({
-            productImage: product.image_url,
-            additionalImages: product.additional_images,
-            variants,
-            selectedVariantImage: selectedVariant?.image_url,
-        }));
-
-        const fetchVariants = async () => {
-            const { data } = await storefrontSupabase
-                .from('product_variants')
-                .select('*')
-                .eq('is_active', true)
-                .eq('product_id', product.id);
-
-            if (data && data.length > 0) {
-                const typedData = data as unknown as { id: string, color: string, stock: number, image_url: string | null, price?: number | null }[];
-                setVariants(typedData);
-                const firstAvailable = typedData.find(v => v.stock > 0);
-                if (firstAvailable) setSelectedVariant(firstAvailable);
-            }
-        };
-
-        fetchVariants();
-    }, [product]);
+    const images = useMemo(() => buildProductGallery({
+        productImage: product?.image_url,
+        additionalImages: product?.additional_images,
+        variants,
+        selectedVariantImage: selectedVariant?.image_url,
+    }), [product, selectedVariant, variants]);
 
     useEffect(() => {
-        if (!product) return;
-        setImages(buildProductGallery({
-            productImage: product.image_url,
-            additionalImages: product.additional_images,
-            variants,
-            selectedVariantImage: selectedVariant?.image_url,
-        }));
-        if (selectedVariant) {
-            setCurrentImageIndex(0);
-            api?.scrollTo(0);
-        }
-    }, [selectedVariant, product, variants]);
-
+        setVariantRows([]);
+        setSelectedVariantId(null);
+        if (!isOpen || !productId) return;
+        let cancelled = false;
+        void fetchStorefrontVariantDisplay([productId]).then((rows) => {
+            if (cancelled) return;
+            setVariantRows(rows);
+            setSelectedVariantId(rows.find(v => v.is_available)?.variant_id ?? null);
+        }).catch(() => {
+            // Without a verified variant, buying a variant product stays disabled.
+        });
+        return () => { cancelled = true; };
+    }, [isOpen, productId]);
 
     const [lightboxOpen, setLightboxOpen] = useState(false);
     const lightboxRef = useRef(false);
     const [currentImageIndex, setCurrentImageIndex] = useState(0);
     const [api, setApi] = useState<CarouselApi>();
+
+    useEffect(() => {
+        setCurrentImageIndex(0);
+        api?.scrollTo(0);
+    }, [api, productId, selectedVariantId]);
 
     useEffect(() => {
         if (isOpen) {
@@ -112,7 +108,7 @@ export const ProductDetailModal = ({ product, isOpen, onClose, promotionIndex }:
         } else {
             lightboxRef.current = false;
             setLightboxOpen(false);
-            setSelectedVariant(null);
+            setSelectedVariantId(null);
         }
     }, [isOpen, api]);
 
@@ -185,7 +181,7 @@ export const ProductDetailModal = ({ product, isOpen, onClose, promotionIndex }:
         ? resolveDisplayPrice(
             {
                 productId: product.id,
-                variantId: selectedVariant?.id ?? null,
+                variantId: selectedVariant?.variant_id ?? null,
                 legacyPrice: selectedVariant?.price ?? baseLegacyPrice,
                 legacyOriginalPrice: baseLegacyOriginalPrice,
                 legacySaleExpiresAt: baseLegacySaleExpiresAt,
@@ -195,22 +191,28 @@ export const ProductDetailModal = ({ product, isOpen, onClose, promotionIndex }:
         : null;
 
     const handleAddToCart = () => {
-        if (product.hasVariants && !selectedVariant) {
+        if (!product?.isPurchasable || !resolvedPrice) return;
+        if ((product.hasVariants || variants.length > 0) && !selectedVariant) {
             toast.error('Por favor elige un color antes de agregar al carrito', { duration: 3000 });
             return;
         }
+        if (selectedVariant ? !selectedVariant.is_available || !selectedVariant.is_purchasable : !product.isAvailable) return;
 
         const productName = variants.length > 0 && selectedVariant ? `${product.name} - ${selectedVariant.color}` : product.name;
         const mappedImageUrl = selectedVariant && selectedVariant.image_url ? selectedVariant.image_url : (product.image_url || null);
+
+        const effectiveMode = selectedVariant?.stock_display_mode ?? stockDisplayMode ?? product.stockDisplayMode ?? 'availability';
+        const displayStock = selectedVariant ? selectedVariant.display_stock : product.displayStock;
 
         addToCart({
             id: product.id,
             name: productName,
             price: resolvedPrice?.price ?? product.price,
-            maxStock: selectedVariant ? selectedVariant.stock : product.stock,
+            maxStock: effectiveMode === 'exact' ? displayStock ?? null : null,
+            stockDisplayMode: effectiveMode,
             image_url: mappedImageUrl,
             variant: selectedVariant ? {
-                id: selectedVariant.id,
+                id: selectedVariant.variant_id,
                 color: selectedVariant.color,
                 image_url: selectedVariant.image_url ?? undefined,
             } : undefined,
@@ -232,13 +234,6 @@ export const ProductDetailModal = ({ product, isOpen, onClose, promotionIndex }:
     });
     const promoEndLabel = showDiscount ? formatPromoEndLabel(resolvedPrice.saleExpiresAt) : null;
     const installmentsLabel = formatInstallmentsLabel(effectivePrice, STOREFRONT_INSTALLMENTS);
-    const originalUsdPrice = showDiscount
-        ? calculateOriginalUsdPrice({
-            price: effectivePrice,
-            priceUsd: product.price_usd,
-            originalPrice: effectiveOriginalPrice,
-        })
-        : null;
     const visibleTags = (product.tags ?? []).filter(
         (tag) => showDiscount || tag.trim().toUpperCase() !== 'CYBERMONDAY'
     );
@@ -249,47 +244,53 @@ export const ProductDetailModal = ({ product, isOpen, onClose, promotionIndex }:
         /reacondicionado|usado seleccionado/i.test(product.description ?? '')
     );
     const whatsappUrl = productWhatsAppUrl(product, effectivePrice, selectedVariant?.color);
+    const reportedMode = selectedVariant?.stock_display_mode ?? stockDisplayMode ?? product.stockDisplayMode;
+    const displayedStock = selectedVariant ? selectedVariant.display_stock : product.displayStock;
+    const effectiveStockMode = reportedMode === 'exact' && displayedStock == null ? 'availability' : reportedMode ?? 'availability';
+    const hasVariants = product.hasVariants || variants.length > 0;
+    const isPurchasable = product.isPurchasable === true;
+    const isAvailable = hasVariants ? selectedVariant?.is_available === true : product.isAvailable === true;
+    const detailStockLabel = !isPurchasable ? null : formatDetailStockLabel({
+        stock: product.displayStock ?? Number(product.isAvailable === true),
+        hasVariants,
+        selectedVariantStock: selectedVariant ? selectedVariant.display_stock ?? Number(selectedVariant.is_available) : null,
+        totalVariantStock: variants.reduce((acc, v) => acc + (v.display_stock ?? 0), 0),
+        anyVariantInStock: variants.some(v => v.is_available),
+        mode: effectiveStockMode,
+    });
 
     const renderAddToCartFooter = (isMobile: boolean) => (
         <div className={cn(
             "pt-4 md:pt-5 border-t border-border/50 bg-background shrink-0 shadow-[0_-10px_20px_-15px_rgba(0,0,0,0.1)]",
             isMobile ? "md:hidden p-4 pb-6 w-full z-20 sticky bottom-0" : "hidden md:block p-6"
         )}>
-            <div className="flex items-center justify-between text-sm mb-3">
-                <span className="text-muted-foreground">Disponibilidad:</span>
-                {variants.length > 0 ? (
+            {detailStockLabel && (
+                <div className="flex items-center justify-between text-sm mb-3">
+                    <span className="text-muted-foreground">Disponibilidad:</span>
                     <span className={cn(
                         "font-medium",
-                        variants.some(v => v.stock > 0) ? (selectedVariant && selectedVariant.stock > 0 ? "text-green-600" : "text-muted-foreground") : "text-destructive"
+                        detailStockLabel.tone === "available"
+                            ? "text-green-600"
+                            : detailStockLabel.tone === "out"
+                                ? "text-destructive"
+                                : "text-muted-foreground"
                     )}>
-                        {!variants.some(v => v.stock > 0)
-                            ? 'Agotado temporalmente'
-                            : selectedVariant
-                                ? (selectedVariant.stock > 0 ? `${selectedVariant.stock} unidades` : 'Agotado')
-                                : `Selecciona un color (${variants.reduce((acc, v) => acc + v.stock, 0)} total)`}
+                        {detailStockLabel.text}
                     </span>
-                ) : (
-                    <span className={cn(
-                        "font-medium",
-                        product.stock > 0 ? "text-green-600" : "text-destructive"
-                    )}>
-                        {product.stock > 0 ? `${product.stock} unidades` : 'Agotado'}
-                    </span>
-                )}
-            </div>
+                </div>
+            )}
 
-            <Button
-                className="w-full h-11 md:h-12 text-base md:text-lg rounded-xl shadow-lg shadow-primary/20 hover:bg-primary/90"
-                size="lg"
-                disabled={product.hasVariants ? (!selectedVariant || selectedVariant.stock === 0) : product.stock === 0}
-                onClick={handleAddToCart}
-            >
-                <ShoppingCart className="h-5 w-5 mr-2" />
-                {variants.length > 0
-                    ? (!selectedVariant ? 'Seleccionar Color' : selectedVariant.stock > 0 ? 'Añadir a carrito' : 'Sin Stock')
-                    : (product.stock > 0 ? 'Añadir a carrito' : 'Sin Stock')
-                }
-            </Button>
+            {isPurchasable && (
+                <Button
+                    className="w-full h-11 md:h-12 text-base md:text-lg rounded-xl shadow-lg shadow-primary/20"
+                    size="lg"
+                    disabled={!isAvailable || selectedVariant?.is_purchasable === false}
+                    onClick={handleAddToCart}
+                >
+                    <ShoppingCart className="h-5 w-5 mr-2" />
+                    {hasVariants && !selectedVariant ? 'Seleccioná un color' : isAvailable ? 'Añadir a carrito' : 'Sin stock'}
+                </Button>
+            )}
 
             <Button
                 variant="outline"
@@ -298,7 +299,7 @@ export const ProductDetailModal = ({ product, isOpen, onClose, promotionIndex }:
             >
                 <a href={whatsappUrl} target="_blank" rel="noopener noreferrer">
                     <MessageCircle className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                    Consultar por este producto en WhatsApp
+                    {isPurchasable ? 'Consultar por este producto en WhatsApp' : 'Consultar por WhatsApp'}
                 </a>
             </Button>
         </div>
@@ -378,19 +379,6 @@ export const ProductDetailModal = ({ product, isOpen, onClose, promotionIndex }:
                                 </div>
 
                                 <div className="mb-6">
-                                    {product.price_usd != null && selectedVariant?.price == null ? (
-                                        <>
-                                            {showDiscount && originalUsdPrice != null && (
-                                                <p className="text-base text-muted-foreground line-through">
-                                                    USD {originalUsdPrice.toLocaleString('en-US', { maximumFractionDigits: 0 })}
-                                                </p>
-                                            )}
-                                            <span className="text-2xl md:text-3xl font-bold text-green-700">
-                                                USD {product.price_usd.toLocaleString('en-US', { maximumFractionDigits: 0 })}
-                                            </span>
-                                            <p className="text-xs text-muted-foreground mt-1">Precio en dólares · pago en pesos al tipo de cambio vigente</p>
-                                        </>
-                                    ) : (
                                         <>
                                             {showDiscount && effectiveOriginalPrice != null && (
                                                 <p className="text-base text-muted-foreground line-through">
@@ -401,7 +389,6 @@ export const ProductDetailModal = ({ product, isOpen, onClose, promotionIndex }:
                                                 $ {effectivePrice.toLocaleString('es-AR', { maximumFractionDigits: 2 })}
                                             </span>
                                         </>
-                                    )}
                                     <p className="inline-flex items-center mt-2 px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20 text-xs font-medium">
                                         10% OFF abonando por transferencia bancaria
                                     </p>
@@ -419,7 +406,8 @@ export const ProductDetailModal = ({ product, isOpen, onClose, promotionIndex }:
                                         <p>
                                             <strong className="text-foreground font-semibold">Garantía escrita: </strong>
                                             {isUsedProduct
-                                                ? 'Usado seleccionado: revisado en laboratorio técnico con 90 días (3 meses) de garantía escrita NicTech.'
+                                                ? 'Usado seleccionado: revisado en laboratorio técnico con 90 días ' +
+                                                  '(3 meses) de garantía escrita Nictech.'
                                                 : 'Garantía oficial escrita y respaldo técnico en nuestras sucursales.'}
                                         </p>
                                     </div>
@@ -442,25 +430,30 @@ export const ProductDetailModal = ({ product, isOpen, onClose, promotionIndex }:
                                     </div>
                                 )}
 
-                                {variants.length > 0 && variants.some(v => v.stock > 0) && (
+                                {variants.length > 0 && variants.some(v => v.is_available || !isPurchasable) && (
                                     <div className="mb-0">
                                         <h3 className="text-sm font-medium mb-3 block text-muted-foreground">Color</h3>
                                         <div className="flex flex-wrap gap-3">
-                                            {variants.filter(v => v.stock > 0).map(variant => (
+                                            {variants.filter(v => v.is_available || !isPurchasable).map(variant => (
                                                 <button
-                                                    key={variant.id}
-                                                    onClick={() => setSelectedVariant(variant)}
+                                                    key={variant.variant_id}
+                                                    onClick={() => setSelectedVariantId(variant.variant_id)}
                                                     className={cn(
                                                         "h-10 w-10 rounded-full border-2 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary transition-all shadow-sm flex items-center justify-center relative",
-                                                        selectedVariant?.id === variant.id ? "ring-2 ring-primary border-primary scale-110" : "border-border hover:border-primary/50"
+                                                        selectedVariant?.variant_id === variant.variant_id
+                                                            ? "ring-2 ring-primary border-primary scale-110"
+                                                            : "border-border hover:border-primary/50"
                                                     )}
-                                                    title={`${variant.color} (${variant.stock} disponibles)`}
+                                                    title={formatVariantSwatchTitle(
+                                                        variant.color, variant.display_stock ?? Number(variant.is_available),
+                                                        isPurchasable ? variant.stock_display_mode : 'hidden',
+                                                    )}
                                                 >
                                                     <span
                                                         className="h-full w-full rounded-full border border-black/10"
                                                         style={{ backgroundColor: getVariantColor(variant.color) }}
                                                     />
-                                                    {selectedVariant?.id === variant.id && (
+                                                    {selectedVariant?.variant_id === variant.variant_id && (
                                                         <span className="absolute inset-0 flex items-center justify-center">
                                                             <div className={cn("h-2 w-2 rounded-full", isLightColor(variant.color) ? "bg-black" : "bg-white")} />
                                                         </span>

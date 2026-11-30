@@ -55,6 +55,7 @@ describe("etiquetas ERP", () => {
     ["erp.web_orders", "Pedidos web"],
     ["stock_cost_movements", "Movimientos de costo de stock"],
     ["erp.repair_notes", "Notas de reparación"],
+    ["repair_labor_facts", "Trabajos de reparaciones"],
     ["accounting_source_events", "Operaciones contabilizadas"],
     ["report_exports", "Exportaciones de reportes"],
     ["erp.tabla_desconocida", "Registro del sistema"],

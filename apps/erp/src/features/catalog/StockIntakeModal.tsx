@@ -21,6 +21,7 @@ export interface StockIntakeModalProps {
   initialVariantId?: string | null;
   locations: MasterLocation[];
   onSuccess: (message: string) => void;
+  onRegisterPurchase?: () => void;
 }
 
 type StockPayload = ReturnType<typeof buildStockIntakePayload>;
@@ -33,6 +34,7 @@ export const StockIntakeModal: React.FC<StockIntakeModalProps> = ({
   initialVariantId = null,
   locations,
   onSuccess,
+  onRegisterPurchase,
 }) => {
   const [selectedVariantId, setSelectedVariantId] = useState<string>("");
   const [chosenLocationId, setChosenLocationId] = useState("");
@@ -188,6 +190,8 @@ export const StockIntakeModal: React.FC<StockIntakeModalProps> = ({
       maxWidth="560px"
       scrollBody
     >
+      {onRegisterPurchase && <button type="button" className="btn-secondary" disabled={isFrozen}
+        onClick={onRegisterPurchase}>Registrar compra</button>}
       {showConfirmDiscard ? (
         <div style={{ display: "flex", flexDirection: "column", gap: "14px", padding: "4px" }}>
           <div

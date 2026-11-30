@@ -1,5 +1,5 @@
 /**
- * NicTech ERP - POS Sale Execution and Receipt Recovery Flow
+ * Nictech ERP - POS Sale Execution and Receipt Recovery Flow
  *
  * Implements POS sale commit and receipt retrieval.
  * Eliminates fabricated receipts. Only persisted facts from getDocumentSaleReceipt

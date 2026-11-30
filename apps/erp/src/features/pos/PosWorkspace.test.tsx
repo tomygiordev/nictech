@@ -1,5 +1,5 @@
 import React from "react";
-import { act, fireEvent, render, screen, waitFor, cleanup } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within, cleanup } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PosWorkspace } from "./PosWorkspace";
 import { PosCoordinator } from "./posCoordinator";
@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   receipt: vi.fn(),
   productLoad: vi.fn(),
   catalogQuotes: vi.fn(),
+  planData: [] as unknown[],
 }));
 const ids = {
   branch: "11111111-1111-4111-8111-111111111111",
@@ -86,6 +87,7 @@ describe("POS Workspace financial flow", () => {
     mocks.branchIds = [];
     mocks.branchesData = null;
     mocks.locationsData = null;
+    mocks.planData = [];
     mocks.rpc.mockReset(); mocks.receipt.mockReset(); mocks.productLoad.mockReset(); mocks.catalogQuotes.mockReset();
     mocks.productLoad.mockImplementation(async () => productResponse());
     mocks.catalogQuotes.mockResolvedValue({ data: [quote()], error: null });
@@ -94,11 +96,52 @@ describe("POS Workspace financial flow", () => {
       if (name === "get_or_create_exchange_snapshot") return { data: ids.snapshot, error: null };
       if (name === "get_or_create_pos_customer") return { data: ids.customer, error: null };
       if (name === "quote_pos_catalog_prices") return mocks.catalogQuotes();
+      if (name === "list_payment_methods_with_plans") return { data: mocks.planData, error: null };
       if (name === "create_sale_with_invoice") return { data: saleResponse, error: null };
       return { data: [], error: null };
     });
   });
   afterEach(cleanup);
+
+  it("muestra cuotas solo si hay planes activos y envía el pago con recargo", async () => {
+    mocks.planData = [{ id: ids.payment, code: "BANK", name: "Transferencia", settlement_kind: "bank",
+      installment_plans: [
+        { id: "99999999-9999-4999-8999-999999999991", installment_count: 1, surcharge_percent: 0, label: null, is_active: true },
+        { id: "99999999-9999-4999-8999-999999999993", installment_count: 3, surcharge_percent: 10, label: null, is_active: true },
+      ] }];
+    render(<PosWorkspace />);
+    await ready();
+    fireEvent.click(screen.getByRole("button", { name: "Agregar Producto prueba al carrito" }));
+    fireEvent.change(screen.getByLabelText("Cuotas"), { target: { value: "3" } });
+    expect(screen.getByText(/Recargo:/)).toHaveTextContent("10,00");
+    fireEvent.click(screen.getByRole("button", { name: "Cobrar y Emitir Comprobante" }));
+    await waitFor(() => expect(saleCalls()).toHaveLength(1));
+    expect(saleCalls()[0][1]).toEqual(expect.objectContaining({ payment_lines: [expect.objectContaining({
+      amount: 110.005, installment_count: 3, surcharge_percent: 10, surcharge_amount: 10,
+    })] }));
+  });
+
+  it("no muestra selector de cuotas sin planes activos", async () => {
+    mocks.planData = [{ id: ids.payment, code: "BANK", name: "Transferencia", settlement_kind: "bank",
+      installment_plans: [{ id: "99999999-9999-4999-8999-999999999993", installment_count: 3,
+        surcharge_percent: 10, label: null, is_active: false }] }];
+    render(<PosWorkspace />);
+    await ready();
+    expect(screen.queryByLabelText("Cuotas")).not.toBeInTheDocument();
+  });
+
+  it("suma el envío y conserva su cobro y costo en el payload", async () => {
+    render(<PosWorkspace />);
+    await ready();
+    fireEvent.click(screen.getByRole("button", { name: "Agregar Producto prueba al carrito" }));
+    fireEvent.click(screen.getByRole("button", { name: "Agregar envío" }));
+    fireEvent.change(screen.getByLabelText("Cobrado por envío"), { target: { value: "15.50" } });
+    fireEvent.change(screen.getByLabelText("Costo para el local"), { target: { value: "10" } });
+    fireEvent.click(screen.getByRole("button", { name: "Cobrar y Emitir Comprobante" }));
+    await waitFor(() => expect(saleCalls()).toHaveLength(1));
+    expect(saleCalls()[0][1]).toEqual(expect.objectContaining({ shipping_charged_ars: 15.5, shipping_cost_ars: 10,
+      payment_lines: [expect.objectContaining({ amount: 115.505 })] }));
+  });
 
   it("muestra la sucursal única y su ubicación al cargar las opciones", async () => {
     const coordinator = new PosCoordinator();
@@ -356,5 +399,102 @@ describe("POS Workspace financial flow", () => {
     expect(coordinator.getFinancialAttempt()?.uncertaintyHistory).toHaveLength(1);
     expect(screen.getByRole("button", { name: "Cobrar y Emitir Comprobante" })).toBeDisabled();
     expect(mocks.receipt).not.toHaveBeenCalled();
+  });
+
+  it("busca por código de proveedor, secundario y EAN del producto y agrega en escaneo exacto", async () => {
+    const variantIdA = "99999999-9999-4999-8999-999999999991";
+    const variantIdB = "99999999-9999-4999-8999-999999999992";
+    mocks.productLoad.mockResolvedValue({
+      data: [
+        {
+          id: ids.product,
+          internal_code: "MOD-01",
+          internal_name: "Módulo pantalla A54",
+          supplier_code: "SUP-A54",
+          secondary_code: "ALT-540",
+          inventory_tracking: "quantity",
+          product_categories: { name: "Repuestos" },
+          product_identifiers: [
+            { kind: "barcode", value: "2012345678904", variant_id: null, is_active: true },
+          ],
+          product_variants: [],
+          stock_balances: [
+            { location_id: ids.location, quantity_on_hand: 6, quantity_reserved: 0, variant_id: null },
+          ],
+        },
+        {
+          id: ids.productZero,
+          internal_code: "FND-01",
+          internal_name: "Funda silicona",
+          supplier_code: "SUP-FUNDA",
+          secondary_code: null,
+          inventory_tracking: "quantity",
+          product_categories: { name: "Fundas" },
+          product_identifiers: [
+            { kind: "barcode", value: "2099999999994", variant_id: null, is_active: true },
+          ],
+          product_variants: [
+            { id: variantIdA, code: "FND-N", name: "Negro", is_active: true, product_identifiers: [] },
+            { id: variantIdB, code: "FND-A", name: "Azul", is_active: true, product_identifiers: [] },
+          ],
+          stock_balances: [
+            { location_id: ids.location, quantity_on_hand: 4, quantity_reserved: 0, variant_id: variantIdA },
+            { location_id: ids.location, quantity_on_hand: 3, quantity_reserved: 0, variant_id: variantIdB },
+          ],
+        },
+      ],
+      error: null,
+    });
+    mocks.catalogQuotes.mockResolvedValue({
+      data: [
+        {
+          product_id: ids.product, variant_id: null,
+          list_price_ars: 25000, final_price_ars: 25000, promotion_id: null, tax_rate_percent: 21,
+        },
+        {
+          product_id: ids.productZero, variant_id: null,
+          list_price_ars: 5000, final_price_ars: 5000, promotion_id: null, tax_rate_percent: 21,
+        },
+        {
+          product_id: ids.productZero, variant_id: variantIdA,
+          list_price_ars: 5000, final_price_ars: 5000, promotion_id: null, tax_rate_percent: 21,
+        },
+        {
+          product_id: ids.productZero, variant_id: variantIdB,
+          list_price_ars: 5200, final_price_ars: 5200, promotion_id: null, tax_rate_percent: 21,
+        },
+      ],
+      error: null,
+    });
+
+    render(<PosWorkspace coordinator={new PosCoordinator()} />);
+    await screen.findByText("Módulo pantalla A54");
+    const searchInput = screen.getByLabelText("Buscar productos por código de barras o nombre");
+
+    // Search by supplier_code filters list
+    fireEvent.change(searchInput, { target: { value: "SUP-A54" } });
+    expect(screen.getByText("Módulo pantalla A54")).toBeInTheDocument();
+    expect(screen.queryByText("Funda silicona")).toBeNull();
+
+    // Search by secondary_code filters list
+    fireEvent.change(searchInput, { target: { value: "ALT-540" } });
+    expect(screen.getByText("Módulo pantalla A54")).toBeInTheDocument();
+    expect(screen.queryByText("Funda silicona")).toBeNull();
+
+    // Exact scan of product EAN adds simple product directly
+    fireEvent.change(searchInput, { target: { value: "2012345678904" } });
+    fireEvent.keyDown(searchInput, { key: "Enter" });
+    expect(screen.getByText("Agregado por código: Módulo pantalla A54")).toBeInTheDocument();
+    expect(searchInput).toHaveValue("");
+
+    // Exact scan of product with variants opens variant selector instead of auto-adding
+    fireEvent.change(searchInput, { target: { value: "SUP-FUNDA" } });
+    fireEvent.keyDown(searchInput, { key: "Enter" });
+    const pickerDialog = await screen.findByRole("dialog", { name: "Elegir variante" });
+    expect(screen.queryByText(/Agregado por código: Funda silicona/)).toBeNull();
+
+    fireEvent.click(within(pickerDialog).getByRole("button", { name: /Azul/ }));
+    expect(screen.getByText("Agregado por código: Funda silicona (Azul)")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Elegir variante" })).toBeNull();
   });
 });

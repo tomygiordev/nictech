@@ -1,3 +1,4 @@
+import { fetchStorefrontProductDisplay } from "@/lib/storefront-display-api";
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Package, Wrench } from 'lucide-react';
@@ -55,7 +56,6 @@ export const GlobalSearch = ({ open, onOpenChange }: GlobalSearchProps) => {
           .from('products')
           .select('id, name, price, image_url, description, tags')
           .eq('is_active', true)
-          .gt('stock', 0)
           .limit(100),
         supabase
           .from('repairs')
@@ -67,7 +67,11 @@ export const GlobalSearch = ({ open, onOpenChange }: GlobalSearchProps) => {
 
       const terms = normalize(trimmed).split(/\s+/).filter(Boolean);
       const allProducts = (productsRes.data || []) as (ProductResult & { description?: string; tags?: string[] })[];
+      const display = await fetchStorefrontProductDisplay(allProducts.map((product) => product.id))
+        .catch(() => null);
       const filtered = allProducts.filter(p => {
+        const presentation = display?.get(p.id);
+        if (!presentation || (presentation.is_purchasable && !presentation.is_available)) return false;
         const name = normalize(p.name);
         const desc = normalize(p.description || '');
         const tags = (p.tags || []).map(normalize);

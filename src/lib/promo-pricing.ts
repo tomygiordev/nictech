@@ -56,7 +56,19 @@ export function resolveDisplayPrice(
     : undefined;
   const row = variantRow ?? index.get(buildPromotionPriceKey(input.productId, null));
 
-  if (!row || row.promotion_id == null) {
+  if (!row) {
+    return legacyResult;
+  }
+
+  if (row.promotion_id == null) {
+    if (row.effective_price > 0 && row.effective_price !== input.legacyPrice) {
+      return {
+        price: row.effective_price,
+        originalPrice: null,
+        saleExpiresAt: null,
+        source: "erp",
+      };
+    }
     return legacyResult;
   }
 

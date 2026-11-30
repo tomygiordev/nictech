@@ -53,6 +53,7 @@ const ALL_PERMISSIONS = [
   "cash.view",
   "orders.view",
   "catalog.view",
+  "web.manage",
   "pricing.view",
   "stock.view",
   "stock_counts.view",
@@ -80,13 +81,20 @@ const ALL_PERMISSIONS = [
 ];
 
 describe("ERP App Navigation & Workspaces", () => {
-  it("renders all 19 workspaces in sidebar when user has full permissions", () => {
+  it("renders all 21 workspaces in sidebar when user has full permissions", () => {
     renderAppWithPermissions(ALL_PERMISSIONS);
 
     // Verify presence of unified workspaces
     expect(screen.getByRole("button", { name: "Centro operativo" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Catálogo y precios" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Stock y almacén" })).toBeInTheDocument();
+    expect(screen.getByText("Página web")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Pedidos online" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Catálogo web" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Precios web" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Publicación de stock" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Catálogo de productos" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Precios" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stock y movimientos" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Inventario y conteos" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Compras y proveedores" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Servicio técnico" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Contabilidad y análisis" })).toBeInTheDocument();
@@ -106,16 +114,22 @@ describe("ERP App Navigation & Workspaces", () => {
     renderAppWithPermissions(ALL_PERMISSIONS);
     const user = userEvent.setup();
 
-    const catalogBtn = screen.getByRole("button", { name: "Catálogo y precios" });
+    const catalogBtn = screen.getByRole("button", { name: "Catálogo de productos" });
     await user.click(catalogBtn);
 
     expect(await screen.findByText("Catálogo Maestro de Productos", {}, { timeout: 4000 })).toBeInTheDocument();
   });
 
+  it("muestra informes en salida con su permiso", async () => {
+    renderAppWithPermissions(["reports.view"]);
+    await userEvent.setup().click(screen.getByRole("button", { name: "Contabilidad y análisis" }));
+    expect(await screen.findByRole("heading", { name: "Informes" })).toBeInTheDocument();
+  });
+
   it("only shows workspaces for which the user has authorized permissions", () => {
     renderAppWithPermissions(["stock.view"]);
 
-    expect(screen.getByRole("button", { name: "Stock y almacén" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stock y movimientos" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Contabilidad y análisis" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Configuración y accesos" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Nueva Venta POS" })).not.toBeInTheDocument();
@@ -211,24 +225,16 @@ describe("ERP App Navigation & Workspaces", () => {
         </ErpAuthContext.Provider>
       </QueryClientProvider>,
     );
-    expect(screen.getByText("Ingreso NicTech ERP")).toBeInTheDocument();
+    expect(screen.getByText("Ingreso Nictech ERP")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Ingresar al Sistema/i })).toBeInTheDocument();
   });
 
-  it("oculta Conteo físico del menú lateral y de las pestañas de Stock", async () => {
+  it("muestra inventario y conteos como entrada independiente", async () => {
     renderAppWithPermissions(ALL_PERMISSIONS);
-    const user = userEvent.setup();
-
     const searchInput = screen.getByPlaceholderText("Buscar en ERP...");
     fireEvent.change(searchInput, { target: { value: "conteo" } });
-    expect(screen.queryByRole("button", { name: "Stock y almacén" })).not.toBeInTheDocument();
-
-    fireEvent.change(searchInput, { target: { value: "" } });
-    await user.click(screen.getByRole("button", { name: "Stock y almacén" }));
-
-    expect(await screen.findByRole("heading", { name: "Gestión de Existencias & Variantes" }, { timeout: 4000 })).toBeInTheDocument();
-    expect(screen.queryByRole("tab", { name: /Conteo físico/i })).not.toBeInTheDocument();
-    expect(screen.queryByText(/Conteo físico/i)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Inventario y conteos" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Stock y movimientos" })).not.toBeInTheDocument();
   });
 
   it("expone solo los atajos de teclado reales en la ayuda", () => {

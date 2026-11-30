@@ -63,12 +63,21 @@ export const hasInitialStockEntry = (line?: z.infer<typeof initialStockDraft>) =
 
 export const createCatalogSheetSchema = (sellableLocationIds: string[] = []) => z.object({
   isNew: z.boolean(),
-  template: z.enum(["celular", "accesorio", "funda"]),
+  template: z.enum(["celular", "accesorio", "funda", "generic"]),
+  typeId: z.string().default(""),
+  attributeValues: z.record(z.union([z.string(), z.number(), z.boolean()])).default({}),
   name: z.string().trim().min(1, "Ingresá el nombre.").transform((value) => value.replace(/\s+/g, " ")),
   category: z.union([z.literal(""), z.string().uuid("Elegí una categoría.")]),
   brand: z.union([z.literal(""), z.string().uuid("Elegí una marca, o Genérico.")]),
   model: z.string(),
   cost: z.string(),
+  costComponents: z.array(z.object({
+    concept: z.string().trim().min(1, "Ingresá un concepto."),
+    amount: money("El importe"),
+  })).default([]),
+  supplierCode: z.string().max(120).default(""),
+  secondaryCode: z.string().max(120).default(""),
+  supplierId: z.union([z.literal(""), z.string().uuid()]).default(""),
   price: money("El precio"),
   description: z.string(),
   internalDescription: z.string().optional(),
@@ -98,11 +107,18 @@ export const createCatalogSheetSchema = (sellableLocationIds: string[] = []) => 
       });
     }
   });
-  if ((value.isNew || value.cost.trim()) && !money("El costo", true).safeParse(value.cost).success) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["cost"], message: "Ingresá un costo mayor a cero con hasta dos decimales." });
+  const validExistingCost = /^\d+(?:\.\d{1,4})?$/.test(value.cost.trim()) && Number.isFinite(Number(value.cost));
+  if ((value.isNew && !money("El costo", true).safeParse(value.cost).success)
+    || (!value.isNew && value.cost.trim() && !validExistingCost)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["cost"], message: value.isNew
+      ? "Ingresá un costo mayor a cero con hasta dos decimales."
+      : "Ingresá un costo válido con hasta cuatro decimales." });
   }
   if (value.isNew && !value.brand) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["brand"], message: "Elegí una marca, o Genérico." });
   if (value.isNew && !value.category) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["category"], message: "Elegí una categoría." });
+  if (value.template === "generic" && !z.string().uuid().safeParse(value.typeId).success) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["typeId"], message: "Elegí un tipo." });
+  }
   if (value.isNew && value.template === "celular" && !z.string().uuid().safeParse(value.model).success) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["model"], message: "Elegí el modelo de la marca." });
   }
@@ -111,6 +127,7 @@ export type CatalogSheetValues = z.infer<ReturnType<typeof createCatalogSheetSch
 export const suggestCatalogName = (...parts: (string | undefined)[]) => parts.filter(Boolean).join(" ").trim().replace(/\s+/g, " ");
 
 export const checklistLabels: Record<string, string> = {
+  online_sale_requires_quantity_inventory: "La venta online requiere productos con stock por cantidad, no IMEI o serie.",
   missing_primary_image: "Falta la foto principal.", invalid_base_price: "El precio debe ser mayor a cero.",
   base_price_precision: "El precio debe tener hasta dos decimales.", missing_category: "Falta la categoría.",
   missing_name: "Falta el nombre.", missing_brand: "Falta la marca.", inactive_product: "El producto está inactivo.",

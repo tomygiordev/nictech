@@ -143,6 +143,45 @@ describe("POS create_sale payload", () => {
     expect(Object.isFrozen(args)).toBe(true);
     expect(Object.isFrozen(args.lines)).toBe(true);
     expect(Object.isFrozen(args.payment_lines)).toBe(true);
+    expect("shipping_charged_ars" in args).toBe(false);
+    expect("shipping_cost_ars" in args).toBe(false);
+    expect("target_reservation_batch_id" in args).toBe(false);
+  });
+
+  it("includes target_reservation_batch_id and both shipping args when shipping is set", () => {
+    const baseInput: PosInvoiceSaleInput = {
+      branchId: "10000000-0000-4000-8000-000000000001",
+      customerId: "10000000-0000-4000-8000-000000000002",
+      currency: "ARS",
+      exchangeSnapshotId: "10000000-0000-4000-8000-000000000003",
+      operationKey: "pos-shipping-1",
+      reason: "Venta con envío",
+      invoiceKind: "non_fiscal",
+      lines: [
+        {
+          kind: "product",
+          product_id: "10000000-0000-4000-8000-000000000004",
+          from_location_id: "10000000-0000-4000-8000-000000000005",
+          description: "Cable",
+          quantity: 1,
+          unit_price: 100,
+          discount_amount: 0,
+          tax_rate_percent: 21,
+          tax_amount: 17.3554,
+        },
+      ],
+      paymentLines: [],
+    };
+
+    const chargedOnly = buildCreateSaleWithInvoiceRpcArgs({ ...baseInput, shippingChargedArs: 500 });
+    expect(chargedOnly.target_reservation_batch_id).toBeNull();
+    expect(chargedOnly.shipping_charged_ars).toBe(500);
+    expect(chargedOnly.shipping_cost_ars).toBe(0);
+
+    const costOnly = buildCreateSaleWithInvoiceRpcArgs({ ...baseInput, shippingCostArs: 300 });
+    expect(costOnly.target_reservation_batch_id).toBeNull();
+    expect(costOnly.shipping_charged_ars).toBe(0);
+    expect(costOnly.shipping_cost_ars).toBe(300);
   });
 
   describe("Schema validations", () => {

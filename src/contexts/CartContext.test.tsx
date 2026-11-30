@@ -15,6 +15,17 @@ vi.mock('@/integrations/supabase/client', () => ({
 }));
 
 import { supabase } from '@/integrations/supabase/client';
+import { fetchStorefrontProductDisplay, fetchStorefrontVariantDisplay } from '@/lib/storefront-display-api';
+
+vi.mock('@/lib/storefront-display-api', () => ({
+  fetchStorefrontProductDisplay: vi.fn(),
+  fetchStorefrontVariantDisplay: vi.fn(),
+}));
+
+const presentation = {
+  product_id: 'prod-1', is_featured: false, is_available: true,
+  is_purchasable: true, stock_display_mode: 'availability' as const, display_stock: null,
+};
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -87,6 +98,8 @@ const items = () => JSON.parse(screen.getByTestId('items').textContent!);
 describe('CartContext', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(fetchStorefrontProductDisplay).mockResolvedValue(new Map([['prod-1', presentation]]));
+    vi.mocked(fetchStorefrontVariantDisplay).mockResolvedValue([]);
   });
 
   // -------------------------------------------------------------------------
@@ -352,12 +365,13 @@ describe('CartContext', () => {
       { variantPrice: null, expected: 1000 },
       { variantPrice: undefined, expected: 1000 },
     ])('revalida precio de variante o usa el padre: $variantPrice', async ({ variantPrice, expected }) => {
+      vi.mocked(fetchStorefrontVariantDisplay).mockResolvedValue([{
+        ...presentation, variant_id: 'var-red', color: 'Rojo', image_url: null, price: variantPrice ?? 1000,
+      }]);
       vi.mocked(supabase.from).mockImplementation(((table: string) => ({
         select: vi.fn().mockReturnValue({
           eq: vi.fn().mockReturnValue({
-            in: vi.fn().mockResolvedValue({ data: table === 'products'
-              ? [{ id: 'prod-1', stock: 5, name: 'iPhone 14', price: 1000 }]
-              : [{ id: 'var-red', stock: 5, price: variantPrice }], error: null }),
+            in: vi.fn().mockResolvedValue({ data: table === 'products' ? [{ id: 'prod-1', price: 1000 }] : [], error: null }),
           }),
         }),
       })) as unknown as typeof supabase.from);
@@ -378,7 +392,7 @@ describe('CartContext', () => {
       expect(supabase.from).not.toHaveBeenCalled();
     });
 
-    it('elimina ítems sin stock', async () => {
+    it('deja la validación de stock al servidor', async () => {
       mockFrom([{ id: 'prod-1', stock: 0, name: 'iPhone 14' }]);
       const { cart } = renderCart();
       await userEvent.click(screen.getByTestId('add-default'));
@@ -388,11 +402,37 @@ describe('CartContext', () => {
       });
 
       await waitFor(() => {
-        expect(items()).toHaveLength(0);
+        expect(items()).toHaveLength(1);
       });
     });
 
-    it('ajusta la cantidad cuando excede el stock disponible', async () => {
+    it('retira del carrito un producto que pasó a solo consulta', async () => {
+      mockFrom([{ id: 'prod-1', stock: 99, name: 'iPhone 14' }]);
+      vi.mocked(fetchStorefrontProductDisplay).mockResolvedValue(
+        new Map([['prod-1', { ...presentation, is_purchasable: false }]]),
+      );
+      const { cart } = renderCart();
+      await userEvent.click(screen.getByTestId('add-default'));
+      await act(async () => {
+        expect((await cart().validateCart()).removedItems).toEqual(['iPhone 14']);
+      });
+      expect(items()).toHaveLength(0);
+    });
+
+    it('descarta el límite exacto previo al pasar a modo oculto', async () => {
+      mockFrom([{ id: 'prod-1', stock: 99, name: 'iPhone 14' }]);
+      vi.mocked(fetchStorefrontProductDisplay).mockResolvedValue(
+        new Map([['prod-1', { ...presentation, stock_display_mode: 'hidden' }]]),
+      );
+      const { cart } = renderCart();
+      await userEvent.click(screen.getByTestId('add-default'));
+      await act(async () => { await cart().validateCart(); });
+      expect(items()[0]).toMatchObject({ maxStock: null, stockDisplayMode: 'hidden' });
+      await userEvent.click(screen.getByTestId('update-qty-99'));
+      expect(items()[0].quantity).toBe(99);
+    });
+
+    it('no ajusta cantidades usando stock expuesto al cliente', async () => {
       mockFrom([{ id: 'prod-1', stock: 2, name: 'iPhone 14' }]);
       const { cart } = renderCart();
       // Add 3 items
@@ -406,7 +446,7 @@ describe('CartContext', () => {
       });
 
       await waitFor(() => {
-        expect(items()[0].quantity).toBe(2);
+        expect(items()[0].quantity).toBe(3);
       });
     });
 
@@ -491,7 +531,6 @@ describe('CartContext', () => {
 
     const mockTables = (handlers: {
       products: { data: unknown; error: unknown };
-      product_variants?: { data: unknown; error: unknown };
       storefront_promotion_prices: { data: unknown; error: unknown };
     }) => {
       vi.mocked(supabase.from).mockImplementation((table: string) => {
@@ -502,9 +541,7 @@ describe('CartContext', () => {
             }),
           } as unknown as ReturnType<typeof supabase.from>;
         }
-        const response = table === 'product_variants'
-          ? (handlers.product_variants ?? { data: [], error: null })
-          : handlers.products;
+        const response = handlers.products;
         return {
           select: vi.fn().mockReturnValue({
             eq: vi.fn().mockReturnValue({
@@ -550,13 +587,12 @@ describe('CartContext', () => {
     });
 
     it('con promo vigente en variante, validateCart ajusta el precio de la variante al effective_price', async () => {
+      vi.mocked(fetchStorefrontVariantDisplay).mockResolvedValue([{
+        ...presentation, variant_id: 'var-red', color: 'Rojo', image_url: null, price: 800,
+      }]);
       mockTables({
         products: {
           data: [{ id: 'prod-1', stock: 5, name: 'iPhone 14', price: 1000 }],
-          error: null,
-        },
-        product_variants: {
-          data: [{ id: 'var-red', stock: 5, price: 800 }],
           error: null,
         },
         storefront_promotion_prices: {

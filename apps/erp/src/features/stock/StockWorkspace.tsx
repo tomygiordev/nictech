@@ -25,6 +25,8 @@ import { toUserMessage } from "../../lib/errors";
 import { STOCK_DOCUMENT_KIND_LABELS, labelOf } from "../../lib/labels";
 import { formatDateTime } from "../../lib/formatters";
 import { supabase } from "../../lib/supabase";
+import { ProductSearchInput } from "./ProductSearchInput";
+import { InventoryCounts } from "./InventoryCounts";
 
 export interface DbStockRow {
   id: string;
@@ -34,10 +36,34 @@ export interface DbStockRow {
   quantity_on_hand: number;
   quantity_reserved: number;
   updated_at: string;
-  products?: { internal_code: string; internal_name: string; item_kind: string } | null;
+  products?: {
+    internal_code: string;
+    internal_name: string;
+    item_kind: string;
+    inventory_tracking?: string;
+    supplier_code?: string | null;
+    secondary_code?: string | null;
+    product_type_id?: string;
+    product_types?: { name: string } | null;
+  } | null;
   product_variants?: { name: string; code: string } | null;
   locations?: { name: string; code: string; branch_id: string } | null;
   product_identifiers?: Array<{ kind: string; value: string }>;
+}
+
+export interface DbStockCountCatalogItem {
+  product_id: string;
+  variant_id: string | null;
+  internal_code: string;
+  internal_name: string;
+  supplier_code: string | null;
+  secondary_code: string | null;
+  inventory_tracking: string;
+  product_type_id: string;
+  product_type_name: string;
+  variant_name: string | null;
+  variant_code: string | null;
+  barcodes: string[];
 }
 
 export interface DbStockDoc {
@@ -154,20 +180,28 @@ export const StockWorkspace: React.FC<StockWorkspaceProps> = ({
   activeModuleId = "stock",
   onSelectModule,
 }) => {
-  const { hasPermission } = useErpAuth();
+  const { hasPermission, branchIds } = useErpAuth();
   const canAdjustStock = hasPermission("stock.adjust") && hasPermission("stock.move");
   const canTransferStock = hasPermission("stock.move");
   const hasRowActions = canAdjustStock || canTransferStock;
 
   const [stockSubTab, setStockSubTab] = useState<"locations" | "movements">("locations");
   const [stockBalances, setStockBalances] = useState<DbStockRow[]>([]);
+  const [countCatalogItems, setCountCatalogItems] = useState<DbStockCountCatalogItem[]>([]);
   const [locations, setLocations] = useState<DbLocation[]>([]);
   const [recentDocs, setRecentDocs] = useState<DbStockDoc[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
+  const [hasLoadedCounts, setHasLoadedCounts] = useState<boolean>(false);
   const [search, setSearch] = useState<string>("");
   const [showInactive, setShowInactive] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(null);
+  const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(
+    null,
+  );
+  const [countFeedback, setCountFeedback] = useState<{
+    type: "success" | "error";
+    message: string;
+  } | null>(null);
 
   // Form states for adjustment
   const [isAdjModalOpen, setIsAdjModalOpen] = useState<boolean>(false);
@@ -198,52 +232,61 @@ export const StockWorkspace: React.FC<StockWorkspaceProps> = ({
       setLoading(true);
       setError(null);
 
-      // 1. Fetch real stock balances broken down by variant & location
-      let balanceQuery = supabase
-        .from("stock_balances")
-        .select(`
-          id, product_id, variant_id, location_id, quantity_on_hand, quantity_reserved, updated_at,
-          products!inner(internal_code, internal_name, item_kind),
-          product_variants(name, code),
-          locations(name, code, branch_id)
-        `);
-      if (!showInactive) balanceQuery = balanceQuery.eq("products.is_active", true);
-      const { data: balData, error: balErr } = await balanceQuery.order("updated_at", { ascending: false });
+      const [balRes, locationsRes, countCatalogRes] = await Promise.all([
+        supabase.rpc("list_stock_balances", { p_include_inactive: showInactive }),
+        supabase.rpc("list_stock_locations"),
+        activeModuleId === "stock-counts"
+          ? supabase.rpc("list_stock_count_catalog", {})
+          : Promise.resolve({ data: null as DbStockCountCatalogItem[] | null, error: null }),
+      ]);
 
-      if (balErr) throw balErr;
+      if (balRes.error) throw balRes.error;
+      if (locationsRes.error) throw locationsRes.error;
+      if (countCatalogRes.error) throw countCatalogRes.error;
 
-      const { data: locationsData, error: locationsError } = await supabase
-        .from("locations")
-        .select("id, branch_id, code, name, allows_sale, is_active")
-        .eq("is_active", true)
-        .order("name", { ascending: true });
+      const rows: DbStockRow[] = (balRes.data ?? []).map((b) => ({
+        id: b.balance_id,
+        product_id: b.product_id,
+        variant_id: b.variant_id,
+        location_id: b.location_id,
+        quantity_on_hand: Number(b.quantity_on_hand),
+        quantity_reserved: Number(b.quantity_reserved),
+        updated_at: b.updated_at,
+        products: {
+          internal_code: b.internal_code,
+          internal_name: b.internal_name,
+          item_kind: b.item_kind,
+          inventory_tracking: b.inventory_tracking,
+          supplier_code: b.supplier_code,
+          secondary_code: b.secondary_code,
+          product_type_id: b.product_type_id,
+          product_types: b.product_type_name ? { name: b.product_type_name } : null,
+        },
+        product_variants: b.variant_name
+          ? { name: b.variant_name, code: b.variant_code ?? "" }
+          : null,
+        locations: {
+          name: b.location_name,
+          code: b.location_code,
+          branch_id: b.branch_id,
+        },
+        product_identifiers: (b.barcodes ?? []).map((value) => ({ kind: "barcode", value })),
+      }));
 
-      if (locationsError) throw locationsError;
-
-      // 2. Fetch barcodes for all variants in balances
-      const { data: piData } = await supabase
-        .from("product_identifiers")
-        .select("product_id, variant_id, kind, value")
-        .eq("kind", "barcode");
-
-      const rows: DbStockRow[] = (balData || []).map((b) => {
-        const identifiers = (piData || []).filter(
-          (pi: { product_id: string; variant_id: string | null }) => pi.product_id === b.product_id && pi.variant_id === b.variant_id,
-        );
-        return {
-          ...b,
-          product_identifiers: identifiers,
-        };
-      });
-
+      const visibleLocations = (locationsRes.data ?? []).filter(
+        (loc) => branchIds.length === 0 || branchIds.includes(loc.branch_id),
+      );
       setStockBalances(rows);
-      setLocations(locationsData || []);
+      setLocations(visibleLocations);
+      if (activeModuleId === "stock-counts") {
+        setCountCatalogItems(countCatalogRes.data ?? []);
+        setHasLoadedCounts(true);
+      }
       if (rows.length > 0 && !labelTargetId) {
         setLabelTargetId(rows[0].id);
         setAdjRowId(rows[0].id);
       }
 
-      // 3. Fetch recent stock documents
       const { data: docData, error: docError } = await supabase
         .from("stock_documents")
         .select(`
@@ -264,7 +307,7 @@ export const StockWorkspace: React.FC<StockWorkspaceProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [labelTargetId, showInactive]);
+  }, [activeModuleId, branchIds, labelTargetId, showInactive]);
 
   useEffect(() => {
     fetchStockData();
@@ -466,15 +509,21 @@ export const StockWorkspace: React.FC<StockWorkspaceProps> = ({
     return stockBalances.filter((b) => {
       const pName = b.products?.internal_name || "";
       const pCode = b.products?.internal_code || "";
+      const supplierCode = b.products?.supplier_code || "";
+      const secondaryCode = b.products?.secondary_code || "";
       const vName = b.product_variants?.name || "";
       const loc = b.locations?.name || "";
-      const barcode = b.product_identifiers?.find((pi) => pi.kind === "barcode")?.value || "";
+      const barcodes = (b.product_identifiers ?? [])
+        .filter((pi) => pi.kind === "barcode")
+        .map((pi) => pi.value);
       return (
-        pName.toLowerCase().includes(q) ||
-        pCode.toLowerCase().includes(q) ||
-        vName.toLowerCase().includes(q) ||
-        loc.toLowerCase().includes(q) ||
-        barcode.toLowerCase().includes(q)
+        pName.toLowerCase().includes(q)
+        || pCode.toLowerCase().includes(q)
+        || supplierCode.toLowerCase().includes(q)
+        || secondaryCode.toLowerCase().includes(q)
+        || vName.toLowerCase().includes(q)
+        || loc.toLowerCase().includes(q)
+        || barcodes.some((code) => code.toLowerCase().includes(q))
       );
     });
   }, [stockBalances, search]);
@@ -483,11 +532,49 @@ export const StockWorkspace: React.FC<StockWorkspaceProps> = ({
     const source = stockBalances.find((row) => row.id === transferSourceRowId);
     if (!source?.locations?.branch_id) return [];
     return locations.filter(
-      (location) => location.branch_id === source.locations?.branch_id && location.id !== source.location_id,
+      (location) =>
+        location.branch_id === source.locations?.branch_id && location.id !== source.location_id,
     );
   }, [locations, stockBalances, transferSourceRowId]);
 
   const isLabelsMode = activeModuleId === "labels";
+  if (activeModuleId === "stock-counts") {
+    return (
+      <div className="flow-dashboard">
+        {error && (
+          <FeedbackAlert
+            type="error"
+            message={error}
+            onClose={() => setError(null)}
+            action={
+              <button type="button" className="pag-btn" onClick={() => void fetchStockData()}>
+                Reintentar
+              </button>
+            }
+          />
+        )}
+        {countFeedback && (
+          <FeedbackAlert
+            type={countFeedback.type}
+            message={countFeedback.message}
+            onClose={() => setCountFeedback(null)}
+          />
+        )}
+        {loading && !hasLoadedCounts ? (
+          <StatePanel type="loading" message="Cargando inventario…" />
+        ) : (
+          <InventoryCounts
+            rows={stockBalances}
+            catalogItems={countCatalogItems}
+            locations={locations}
+            canAdjust={canAdjustStock}
+            onRefresh={fetchStockData}
+            onFeedback={setCountFeedback}
+          />
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="flow-dashboard">
@@ -514,7 +601,14 @@ export const StockWorkspace: React.FC<StockWorkspaceProps> = ({
         />
       )}
 
-      <label className="filter-check"><input type="checkbox" checked={showInactive} onChange={(event) => setShowInactive(event.target.checked)} /> Ver inactivos</label>
+      <label className="filter-check">
+        <input
+          type="checkbox"
+          checked={showInactive}
+          onChange={(event) => setShowInactive(event.target.checked)}
+        />{" "}
+        Ver inactivos
+      </label>
 
       {error && (
         <FeedbackAlert
@@ -816,24 +910,8 @@ export const StockWorkspace: React.FC<StockWorkspaceProps> = ({
             </div>
 
             <div style={{ display: "flex", flexDirection: "column", gap: "14px", marginTop: "12px" }}>
-              <div className="erp-form-group">
-                <label className="erp-form-label" htmlFor="stock-label-item">Variante / Artículo a Rotular (obligatorio)</label>
-                <select
-                  id="stock-label-item"
-                  value={labelTargetId}
-                  onChange={(e) => {
-                    setLabelTargetId(e.target.value);
-                    setLabelQtyManuallySet(false);
-                  }}
-                  className="erp-form-input"
-                >
-                  {stockBalances.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.products?.internal_name} - {b.product_variants?.name || "Única"} ({Math.max(0, Number(b.quantity_on_hand) - Number(b.quantity_reserved))} u. disponibles en {b.locations?.name})
-                    </option>
-                  ))}
-                </select>
-              </div>
+              <ProductSearchInput id="stock-label-item" label="Variante / Artículo a Rotular (obligatorio)"
+                rows={stockBalances} value={labelTargetId} onChange={(id) => { setLabelTargetId(id); setLabelQtyManuallySet(false); }} />
 
               <div className="erp-form-group">
                 <label className="erp-form-label" htmlFor="stock-label-format">Formato de Etiqueta</label>
@@ -922,7 +1000,7 @@ export const StockWorkspace: React.FC<StockWorkspaceProps> = ({
                   }}
                 >
                   <div style={{ fontSize: "11px", fontWeight: 700, letterSpacing: "0.05em", color: "#6b7280", textTransform: "uppercase" }}>
-                    NicTech • Accesorios
+                    Nictech • Accesorios
                   </div>
                   <div style={{ fontSize: "13px", fontWeight: 700, margin: "4px 0", color: "#111827" }}>
                     {selectedLabelItem.products?.internal_name}
@@ -1000,22 +1078,8 @@ export const StockWorkspace: React.FC<StockWorkspaceProps> = ({
       >
         <form noValidate onSubmit={handleCreateAdjustment} style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
           <FormError message={adjError} onDismiss={() => setAdjError(null)} />
-          <div className="erp-form-group">
-            <label className="erp-form-label" htmlFor="stock-adjustment-balance">Variante / ubicación a ajustar (obligatorio)</label>
-            <select
-              id="stock-adjustment-balance"
-              value={adjRowId}
-              onChange={(e) => setAdjRowId(e.target.value)}
-              className="erp-form-input"
-              required
-            >
-              {stockBalances.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.products?.internal_name} - {b.product_variants?.name || "Única"} ({b.locations?.name}, Stock: {b.quantity_on_hand} u.)
-                </option>
-              ))}
-            </select>
-          </div>
+          <ProductSearchInput id="stock-adjustment-balance" label="Variante / ubicación a ajustar (obligatorio)"
+            rows={stockBalances} value={adjRowId} onChange={setAdjRowId} />
 
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
             <div className="erp-form-group">
@@ -1101,22 +1165,8 @@ export const StockWorkspace: React.FC<StockWorkspaceProps> = ({
       >
         <form noValidate onSubmit={handleCreateTransfer} style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
           <FormError message={transferError} onDismiss={() => setTransferError(null)} />
-          <div className="erp-form-group">
-            <label className="erp-form-label" htmlFor="stock-transfer-source">Origen (obligatorio)</label>
-            <select
-              id="stock-transfer-source"
-              value={transferSourceRowId}
-              onChange={(event) => openTransferModal(event.target.value)}
-              className="erp-form-input"
-              required
-            >
-              {stockBalances.map((balance) => (
-                <option key={balance.id} value={balance.id}>
-                  {balance.products?.internal_name || "Artículo"} · {balance.locations?.name || "Ubicación"} ({Number(balance.quantity_on_hand) - Number(balance.quantity_reserved)} u. disponibles)
-                </option>
-              ))}
-            </select>
-          </div>
+          <ProductSearchInput id="stock-transfer-source" label="Origen (obligatorio)" rows={stockBalances}
+            value={transferSourceRowId} onChange={(id) => { if (id) openTransferModal(id); else setTransferSourceRowId(""); }} />
 
           <div className="erp-form-group">
             <label className="erp-form-label" htmlFor="stock-transfer-destination">Destino (obligatorio)</label>

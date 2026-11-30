@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QuotesWorkspace } from "./QuotesWorkspace";
 import type { QuoteOverview } from "./api";
+import { listCommercialQuotes } from "./commercialApi";
 
 const mock = vi.hoisted(() => ({
   permissions: new Set<string>(["quotes.view", "quotes.manage"]),
@@ -25,6 +26,13 @@ vi.mock("./api", () => ({
   createRepairQuote: mock.createRepairQuote,
   issueRepairQuote: mock.issueRepairQuote,
   respondQuoteDecision: mock.respondQuoteDecision,
+}));
+
+vi.mock("./commercialApi", () => ({
+  listCommercialQuotes: vi.fn().mockResolvedValue([]),
+  decideCommercialQuote: vi.fn(),
+  getCommercialQuoteOptions: vi.fn(),
+  createCommercialQuote: vi.fn(),
 }));
 
 vi.mock("../../lib/supabase", () => ({
@@ -96,6 +104,7 @@ const productRows = [
 beforeEach(() => {
   mock.permissions = new Set(["quotes.view", "quotes.manage"]);
   mock.listQuotes.mockReset().mockResolvedValue([sampleDraftQuote]);
+  vi.mocked(listCommercialQuotes).mockReset().mockResolvedValue([]);
   mock.createRepairQuote.mockReset().mockResolvedValue("new-quote-id");
   mock.issueRepairQuote.mockReset().mockResolvedValue({
     quote_id: sampleDraftQuote.id,
@@ -127,6 +136,36 @@ async function openNewQuoteModal() {
 }
 
 describe("QuotesWorkspace", () => {
+  it("muestra juntos presupuestos comerciales y de reparación", async () => {
+    vi.mocked(listCommercialQuotes).mockResolvedValue([{ ...sampleDraftQuote, id: "commercial-1", type: "commercial",
+      order_code: "PRES-0001", issued_at: sampleDraftQuote.created_at }]);
+    render(<QuotesWorkspace />);
+    expect(await screen.findByText("PRES-0001")).toBeInTheDocument();
+    expect(screen.getByText("Comercial")).toBeInTheDocument();
+    expect(screen.getByText("Reparación")).toBeInTheDocument();
+  });
+  it("comparte el presupuesto comercial por WhatsApp sin emitir orden de taller", async () => {
+    vi.mocked(listCommercialQuotes).mockResolvedValue([{ ...sampleDraftQuote, id: "commercial-1", type: "commercial",
+      order_code: "PRES-0001", issued_at: sampleDraftQuote.created_at }]);
+    const open = vi.spyOn(window, "open").mockImplementation(() => null);
+    render(<QuotesWorkspace />);
+    const row = (await screen.findByText("PRES-0001")).closest("tr");
+    expect(row).not.toBeNull();
+    fireEvent.click(within(row as HTMLElement).getByRole("button", { name: "WhatsApp" }));
+    expect(open).toHaveBeenCalledWith(expect.stringContaining("https://wa.me/5491155550000?text="), "_blank", "noopener,noreferrer");
+    expect(decodeURIComponent(String(open.mock.calls[0][0]))).toContain("presupuesto comercial");
+    expect(mock.issueRepairQuote).not.toHaveBeenCalled();
+    open.mockRestore();
+  });
+  it("abre un presupuesto con la orden recibida desde taller preseleccionada", async () => {
+    const handled = vi.fn();
+    render(<QuotesWorkspace initialRepairId={ORDER_ID} onInitialRepairHandled={handled} />);
+    const dialog = within(await screen.findByRole("dialog", { name: "Nuevo presupuesto" }));
+    await dialog.findByRole("option", { name: /ORD-0042/ });
+    expect(dialog.getByRole("combobox", { name: /Orden de reparación/ })).toHaveValue(ORDER_ID);
+    expect(handled).toHaveBeenCalledOnce();
+  });
+
   it("usa el tono de rechazo en la tabla y la ficha, con totales alineados", async () => {
     mock.listQuotes.mockResolvedValue([{
       ...sampleDraftQuote,
@@ -333,5 +372,40 @@ describe("QuotesWorkspace", () => {
     const decisionBtn = screen.getByRole("button", { name: "Decisión" });
     expect(decisionBtn).toBeDisabled();
     expect(decisionBtn).toHaveAttribute("title", "Necesitás permiso para registrar decisiones de presupuestos.");
+  });
+
+  it("muestra líneas de servicio como Trabajo con precio y sin horas", async () => {
+    mock.listQuotes.mockResolvedValue([
+      {
+        ...sampleDraftQuote,
+        lines: [
+          {
+            id: "550e8400-e29b-41d4-a716-446655440012",
+            line_number: 1,
+            kind: "service",
+            description: "Microsoldadura placa",
+            quantity: 1,
+            unit_price: 15000,
+            tax_rate_percent: 21,
+            tax_amount: 3150,
+            line_total: 18150,
+          },
+        ],
+      },
+    ]);
+    render(<QuotesWorkspace />);
+    await screen.findByText("ORD-0042 (v1)");
+
+    fireEvent.click(screen.getByRole("button", { name: /Ver/ }));
+    const detail = within(screen.getByRole("dialog", { name: /Presupuesto: ORD-0042/ }));
+    expect(detail.getByText("Trabajo")).toBeInTheDocument();
+    expect(detail.getByText("Microsoldadura placa")).toBeInTheDocument();
+    expect(detail.queryByText(/mano de obra|horas/i)).not.toBeInTheDocument();
+    fireEvent.click(detail.getByRole("button", { name: "Cerrar" }));
+
+    const { dialog } = await openNewQuoteModal();
+    const line1 = within(dialog.getByRole("group", { name: "Línea 1" }));
+    expect(line1.getByRole("option", { name: "Trabajo" })).toBeInTheDocument();
+    expect(dialog.queryByText(/mano de obra|horas/i)).not.toBeInTheDocument();
   });
 });

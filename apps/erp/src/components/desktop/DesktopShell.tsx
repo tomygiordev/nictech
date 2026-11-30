@@ -53,7 +53,7 @@ function DesktopWindow({ api, children }: { api: ElectronAPI; children: ReactNod
 
   return (
     <div className="desktop-shell" data-focused={windowState.isFocused} data-maximized={windowState.isMaximized}>
-      <header className="desktop-titlebar" aria-label="Ventana de NicTech ERP" onDoubleClick={handleTitleDoubleClick}>
+      <header className="desktop-titlebar" aria-label="Ventana de Nictech ERP" onDoubleClick={handleTitleDoubleClick}>
         <div className="desktop-titlebar__brand">
           <NicTechBrand size="titlebar" />
           {version && <span className="desktop-titlebar__version">v{version}</span>}

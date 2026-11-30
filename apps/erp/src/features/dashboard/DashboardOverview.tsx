@@ -22,10 +22,11 @@ import {
   CartesianGrid,
   Tooltip,
 } from "recharts";
-import { type ErpModuleId } from "@nictech/domain";
+import { getErpModuleById, type ErpModuleId } from "@nictech/domain";
 import { z } from "zod";
 import { KpiCard, StatePanel } from "../../components/erp/WorkspaceUi";
 import { useErpAuth } from "../../auth/ErpAuthContext";
+import { useNavigationVisibility } from "../system/navigation";
 import { addDaysIsoAR, addMonthsIsoAR, AR_TIME_ZONE, todayIsoAR } from "../../lib/dates";
 import { toUserMessage } from "../../lib/errors";
 import { formatCurrency, getInitials } from "../../lib/formatters";
@@ -178,13 +179,20 @@ async function fetchRecentRepairs(signal: AbortSignal) {
 }
 
 export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onSelectModule }) => {
-  const { session, branchIds, permissions } = useErpAuth();
+  const { session, branchIds, permissions, hasPermission } = useErpAuth();
+  const visibleModules = useNavigationVisibility();
+  const moduleUnavailableReason = (id: ErpModuleId): string | undefined => {
+    const module = getErpModuleById(id);
+    if (!module || !visibleModules.includes(id)) return "Este módulo está oculto en el perfil de navegación.";
+    if (!hasPermission(module.permission)) return `Necesitás el permiso ${module.permission}.`;
+    return undefined;
+  };
   const [selectedPeriod, setSelectedPeriod] = useState<PeriodType>("year");
   const [dashboard, setDashboard] = useState<LoadState<DashboardMetrics>>({ status: "loading" });
   const [refresh, setRefresh] = useState(0);
   const [recent, setRecent] = useState<LoadState<Awaited<ReturnType<typeof fetchRecentRepairs>>>>({ status: "loading" });
 
-  const operatorName = session?.user.user_metadata?.full_name || "Operador NicTech";
+  const operatorName = session?.user.user_metadata?.full_name || "Operador Nictech";
   const initials = getInitials(operatorName, "NT");
   const branchScopeLabel = branchIds.length === 0
     ? "Sin asignar"
@@ -435,7 +443,8 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onSelectMo
               <div>
                 <h3 className="flow-card__title" id="dashboard-repairs-title">Reparaciones recientes</h3>
               </div>
-              <button type="button" className="flow-link-btn" onClick={() => onSelectModule("repairs")}>
+              <button type="button" className="flow-link-btn" onClick={() => onSelectModule("repairs")}
+                disabled={Boolean(moduleUnavailableReason("repairs"))} title={moduleUnavailableReason("repairs")}>
                 Ver Taller →
               </button>
             </div>
@@ -465,12 +474,13 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onSelectMo
                     {recent.data.map((r) => (
                       <tr
                         key={r.id}
-                        className="interactive-row"
-                        role="button"
-                        tabIndex={0}
+                        className={moduleUnavailableReason("repairs") ? undefined : "interactive-row"}
+                        role={moduleUnavailableReason("repairs") ? undefined : "button"}
+                        tabIndex={moduleUnavailableReason("repairs") ? undefined : 0}
                         aria-label={`Abrir reparación ${r.code}`}
-                        onClick={() => onSelectModule("repairs")}
+                        onClick={() => { if (!moduleUnavailableReason("repairs")) onSelectModule("repairs"); }}
                         onKeyDown={(event) => {
+                          if (moduleUnavailableReason("repairs")) return;
                           if (event.target !== event.currentTarget) return;
                           if (event.key === "Enter" || event.key === " ") {
                             event.preventDefault();
@@ -550,6 +560,8 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onSelectMo
               <button
                 type="button"
                 className="quick-action-tile"
+                disabled={Boolean(moduleUnavailableReason("pos"))}
+                title={moduleUnavailableReason("pos")}
                 onClick={() => onSelectModule("pos")}
               >
                 <div className="tile-icon">
@@ -561,6 +573,8 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onSelectMo
               <button
                 type="button"
                 className="quick-action-tile"
+                disabled={Boolean(moduleUnavailableReason("repairs"))}
+                title={moduleUnavailableReason("repairs")}
                 onClick={() => onSelectModule("repairs")}
               >
                 <div className="tile-icon">
@@ -572,6 +586,8 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onSelectMo
               <button
                 type="button"
                 className="quick-action-tile"
+                disabled={Boolean(moduleUnavailableReason("catalog"))}
+                title={moduleUnavailableReason("catalog")}
                 onClick={() => onSelectModule("catalog")}
               >
                 <div className="tile-icon">
@@ -583,6 +599,8 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onSelectMo
               <button
                 type="button"
                 className="quick-action-tile"
+                disabled={Boolean(moduleUnavailableReason("cash"))}
+                title={moduleUnavailableReason("cash")}
                 onClick={() => onSelectModule("cash")}
               >
                 <div className="tile-icon">
@@ -594,6 +612,8 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onSelectMo
               <button
                 type="button"
                 className="quick-action-tile"
+                disabled={Boolean(moduleUnavailableReason("quotes"))}
+                title={moduleUnavailableReason("quotes")}
                 onClick={() => onSelectModule("quotes")}
               >
                 <div className="tile-icon">
@@ -605,6 +625,8 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onSelectMo
               <button
                 type="button"
                 className="quick-action-tile"
+                disabled={Boolean(moduleUnavailableReason("audit"))}
+                title={moduleUnavailableReason("audit")}
                 onClick={() => onSelectModule("audit")}
               >
                 <div className="tile-icon">
@@ -618,7 +640,8 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onSelectMo
           <section className="flow-card" aria-labelledby="dashboard-stock-title">
             <div className="flow-card__header">
               <h3 className="flow-card__title" id="dashboard-stock-title">Stock bajo</h3>
-              <button type="button" className="flow-link-btn" onClick={() => onSelectModule("stock")}>
+              <button type="button" className="flow-link-btn" onClick={() => onSelectModule("stock")}
+                disabled={Boolean(moduleUnavailableReason("stock"))} title={moduleUnavailableReason("stock")}>
                 Ver Stock →
               </button>
             </div>
@@ -642,6 +665,8 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onSelectMo
                     key={p.product_id}
                     type="button"
                     className="low-stock-item low-stock-item--button"
+                    disabled={Boolean(moduleUnavailableReason("stock"))}
+                    title={moduleUnavailableReason("stock")}
                     onClick={() => onSelectModule("stock")}
                     aria-label={`Abrir stock para revisar ${p.name}`}
                   >

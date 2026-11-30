@@ -2,6 +2,8 @@ import React, { createContext, useContext, useState, useCallback, useEffect, use
 import { z } from 'zod';
 import { storefrontSupabase } from '@/integrations/supabase/types.extensions';
 import { indexPromotionPrices, resolveDisplayPrice, type StorefrontPromotionPrice } from '@/lib/promo-pricing';
+import { fetchStorefrontProductDisplay, fetchStorefrontVariantDisplay } from '@/lib/storefront-display-api';
+import type { StockDisplayMode } from '@/lib/web-stock-display';
 
 export interface CartItem {
   id: string;
@@ -9,7 +11,8 @@ export interface CartItem {
   price: number;
   quantity: number;
   image_url?: string;
-  maxStock: number;
+  maxStock: number | null;
+  stockDisplayMode?: StockDisplayMode;
   variant?: {
     id: string;
     color: string;
@@ -134,6 +137,7 @@ const hasCartChanged = (currentItems: CartItem[], nextItems: CartItem[]) =>
       nextItem.price !== currentItem.price ||
       nextItem.quantity !== currentItem.quantity ||
       nextItem.maxStock !== currentItem.maxStock ||
+      nextItem.stockDisplayMode !== currentItem.stockDisplayMode ||
       nextItem.name !== currentItem.name ||
       nextItem.image_url !== currentItem.image_url
     );
@@ -151,7 +155,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
         localStorage.removeItem('cartItems');
         return [];
       }
-      return parsed;
+      return (parsed as CartItem[]).map(item => ({ ...item, maxStock: null, stockDisplayMode: 'availability' }));
     } catch {
       localStorage.removeItem('cartItems');
       return [];
@@ -171,7 +175,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
     clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(() => {
       try {
-        localStorage.setItem('cartItems', JSON.stringify(items));
+        localStorage.setItem('cartItems', JSON.stringify(items.map(item => ({ ...item, maxStock: null }))));
       } catch {
         // localStorage full or unavailable
       }
@@ -180,10 +184,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [items]);
 
   /**
-   * Validates all cart items against current stock in the database.
-   * - Removes items with 0 stock
-   * - Adjusts quantity if it exceeds current stock
-   * - Returns info about what changed for UI feedback
+   * Revalidates product availability and prices. The checkout server validates stock.
    */
   const runValidation = useCallback(async (): Promise<StockValidationResult> => {
     const currentItems = itemsRef.current;
@@ -196,64 +197,30 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const adjustedItems: string[] = [];
 
     try {
-      // Get unique product IDs from cart
       const productIds = [...new Set(currentItems.map(item => item.id))];
+      const variantIds = [...new Set(currentItems.flatMap(item => item.variant ? [item.variant.id] : []))];
+      const [products, productDisplay, variants, promoIndex] = await Promise.all([
+        storefrontSupabase.from('products').select('id, price').eq('is_active', true).in('id', productIds),
+        fetchStorefrontProductDisplay(productIds),
+        fetchStorefrontVariantDisplay(productIds, variantIds),
+        fetchStorefrontPromotionIndex(productIds),
+      ]);
+      if (products.error) throw products.error;
 
-      // Fetch current stock for all products in cart. The promotion lookup is
-      // independent and never rejects (fails open), so it runs concurrently.
-      const productsQuery = storefrontSupabase
-        .from('products')
-        .select('id, stock, name, price')
-        .eq('is_active', true)
-        .in('id', productIds);
-      const promoIndexPromise = fetchStorefrontPromotionIndex(productIds);
-      const { data: products, error: productsError } = await productsQuery;
-
-      if (productsError) {
-        console.error('Error validating cart stock:', productsError);
-        return { removedItems, adjustedItems, validationError: 'No se pudo comprobar la disponibilidad del carrito' };
-      }
-
-      // Also fetch variant stocks if any cart items have variants
-      const variantIds = currentItems
-        .filter(item => item.variant?.id)
-        .map(item => item.variant!.id);
-
-      const variantStocks: Record<string, number> = {};
-      const variantPrices: Record<string, number | null | undefined> = {};
-      if (variantIds.length > 0) {
-        const { data: variants, error: variantsError } = await storefrontSupabase
-          .from('product_variants')
-          .select('*')
-          .eq('is_active', true)
-          .in('id', variantIds);
-
-        if (variantsError) {
-          console.error('Error validating variant stock:', variantsError);
-          return { removedItems, adjustedItems, validationError: 'No se pudo comprobar la disponibilidad de las variantes' };
-        }
-
-        if (variants) {
-          variants.forEach(v => {
-            variantStocks[v.id] = v.stock;
-            variantPrices[v.id] = v.price;
-          });
-        }
-      }
-
-      const promoIndex = await promoIndexPromise;
-      const productLookup = new Map((products ?? []).map(product => [product.id, product]));
+      const productLookup = new Map((products.data ?? []).map(product => [product.id, product]));
+      const variantsById = new Map(variants.map(variant => [variant.variant_id, variant]));
       const validItems: CartItem[] = [];
       for (const item of currentItems) {
         const product = productLookup.get(item.id);
-        const currentStock = item.variant?.id
-          ? (variantStocks[item.variant.id] ?? 0)
-          : (product?.stock ?? 0);
-        if (!product || currentStock <= 0) {
+        const display = productDisplay.get(item.id);
+        const variant = item.variant && variantsById.get(item.variant.id);
+        const selection = item.variant ? variant || undefined : display;
+        if (!product || !display?.is_purchasable || !selection?.is_available ||
+            (variant && (variant.product_id !== item.id || !variant.is_purchasable))) {
           removedItems.push(item.name);
           continue;
         }
-        const legacyPrice = (item.variant?.id ? variantPrices[item.variant.id] : null) ?? product.price ?? item.price;
+        const legacyPrice = (variant || undefined)?.price ?? product.price ?? item.price;
         const projectedPrice = resolveDisplayPrice(
           {
             productId: item.id,
@@ -267,8 +234,13 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const confirmed = confirmedPricesRef.current.get(key);
         if (confirmed && confirmed.projectedPrice !== projectedPrice) confirmedPricesRef.current.delete(key);
         const currentPrice = confirmed?.projectedPrice === projectedPrice ? confirmed.price : projectedPrice;
-        if (item.quantity > currentStock || item.price !== currentPrice) adjustedItems.push(item.name);
-        validItems.push({ ...item, price: currentPrice, quantity: Math.min(item.quantity, currentStock), maxStock: currentStock });
+        if (item.price !== currentPrice) adjustedItems.push(item.name);
+        validItems.push({
+          ...item,
+          price: currentPrice,
+          stockDisplayMode: selection.stock_display_mode,
+          maxStock: selection.display_stock,
+        });
       }
       if (itemsRef.current !== currentItems) {
         return { removedItems: [], adjustedItems: [], validationError: 'El carrito cambió durante la validación. Intentá de nuevo.' };
@@ -324,14 +296,16 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       if (existingItemIndex > -1) {
         const existingItem = prev[existingItemIndex];
-        if (existingItem.quantity >= item.maxStock) {
+        if (item.maxStock !== null && existingItem.quantity >= item.maxStock) {
           return prev;
         }
 
         const newItems = [...prev];
         newItems[existingItemIndex] = {
           ...existingItem,
-          quantity: Math.min(existingItem.quantity + 1, item.maxStock)
+          maxStock: item.maxStock,
+          stockDisplayMode: item.stockDisplayMode,
+          quantity: existingItem.quantity + 1,
         };
         return newItems;
       }
@@ -357,7 +331,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setItems(prev =>
       prev.map(item => {
         if (matchesCartItem(item, id, variantId)) {
-          return { ...item, quantity: Math.min(quantity, item.maxStock) };
+          return { ...item, quantity: item.maxStock === null ? quantity : Math.min(quantity, item.maxStock) };
         }
         return item;
       })

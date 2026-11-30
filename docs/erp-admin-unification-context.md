@@ -28,7 +28,7 @@
 | Migraciones | `supabase/migrations/` (99 archivos, ~75 de ERP) | |
 | Contrato previo | `docs/erp-catalog-input-contract.md` | **Leer completo.** Etapa S1 de un plan S1–S6 (del 2026-10-20). Matriz campo por campo admin→ERP y decisiones de negocio ya fijadas. Parcialmente desactualizado (ver §6). |
 | Script de conciliación | `scripts/check-erp-catalog-baseline.sql` | Solo lectura. |
-| Manuales | `ManualDeUsoERP.md`, `Manual_Operativo_ERP_NicTech.*` | Uso operativo del ERP. |
+| Manuales | `ManualDeUsoERP.md`, `Manual_Operativo_ERP_Nictech.*` | Uso operativo del ERP. |
 
 Convenciones del repo: ver `CLAUDE.md` y `AGENTS.md` (sin `any`, Zod en todo formulario, shadcn primero, no editar a mano los tipos generados). **Docker ya no se usa**; las pruebas de base usan fixtures temporales con rollback sobre Supabase, nunca `reset`/`seed`.
 

@@ -114,7 +114,7 @@ export const MockPosInteractive: React.FC = () => {
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", borderBottom: "1px solid var(--border-line)", paddingBottom: "6px" }}>
         <div style={{ display: "flex", alignItems: "center", gap: "6px", fontWeight: 700, color: "var(--brand-primary)" }}>
           <ShoppingCart size={15} />
-          <span>Simulador de Mostrador: Terminal #01 (Salón NicTech)</span>
+          <span>Simulador de Mostrador: Terminal #01 (Salón Nictech)</span>
         </div>
         <div style={{ display: "flex", gap: "4px" }}>
           <button
@@ -336,7 +336,10 @@ export const MockCashInteractive: React.FC = () => {
 
   const handleClose = () => {
     const diffText = difference === 0 ? "¡Cuadre exacto ($0)!" : difference > 0 ? `Sobrante: +$${difference.toLocaleString("es-AR")}` : `Faltante: -$${Math.abs(difference).toLocaleString("es-AR")}`;
-    setClosedSummary(`Caja cerrada por Operador NicTech. Teórico: $${theoreticalBalance.toLocaleString("es-AR")}. Contado: $${blindCount.toLocaleString("es-AR")}. Resultado: ${diffText}`);
+    setClosedSummary(
+      `Caja cerrada por Operador Nictech. Teórico: $${theoreticalBalance.toLocaleString("es-AR")}. ` +
+      `Contado: $${blindCount.toLocaleString("es-AR")}. Resultado: ${diffText}`,
+    );
     setIsSessionOpen(false);
   };
 
@@ -593,7 +596,7 @@ export const MockRepairsInteractive: React.FC = () => {
           {status === "diagnostico" && "Técnico testeando placa y consumos. Presupuesto en confección."}
           {status === "reparacion" && "Reparación activa en taller. Instalando repuestos originales."}
           {status === "control" && "Pruebas de calidad post-reparación (cámaras, micrófono, carga y señal OK)."}
-          {status === "listo" && "🎉 ¡Equipo listo para retirar en NicTech! Presentate con tu DNI físico."}
+          {status === "listo" && "🎉 ¡Equipo listo para retirar en Nictech! Presentate con tu DNI físico."}
         </p>
       </div>
     </div>
@@ -1066,7 +1069,9 @@ export const ERP_TUTORIALS: Record<string, ModuleTutorial> = {
         title: "¿Qué es y cuál es el sentido de WhatsApp?",
         badge: "Paso 1: Sentido Operativo",
         isIntroduction: true,
-        contentSummary: "Integración con la API de WhatsApp para disparar mensajes automáticos al celular del cliente: 'Hola Juan, tu equipo ya está listo para retirar en NicTech', 'Presupuesto de tu reparación disponible', o 'Pedido web embalado'.",
+        contentSummary: "Integración con la API de WhatsApp para disparar mensajes automáticos al celular del cliente: " +
+          "'Hola Juan, tu equipo ya está listo para retirar en Nictech', 'Presupuesto de tu reparación disponible', " +
+          "o 'Pedido web embalado'.",
         operationalSense: "Ahorra horas de trabajo humano llamando por teléfono o mandando audios uno por uno. El cliente se entera de inmediato en la aplicación que usa todo el día (WhatsApp).",
         explanation: "Si está configurada la instancia, las notificaciones se disparan solas al cambiar de estado en Reparaciones.",
         limitations: "Requiere que la instancia de Evolution API / WhatsApp del local esté conectada con el código QR. Si el celular del local está apagado o sin internet, los mensajes quedan en cola de reintento.",

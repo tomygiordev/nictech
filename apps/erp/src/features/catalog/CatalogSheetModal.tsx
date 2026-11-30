@@ -1,9 +1,17 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 import { Package } from "lucide-react";
-import { Controller, useForm } from "react-hook-form";
+import { Controller, useFieldArray, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Field, FormError } from "../../components/erp/FormFeedback";
+import { SearchableMultiSelect } from "../../components/erp/SearchableMultiSelect";
 import { ConfirmDialog, Modal } from "../../components/erp/WorkspaceUi";
+import { CatalogTypesManagement } from "./CatalogTypesManagement";
+import { loadCatalogTypes, type CatalogType } from "./catalogTypesApi";
+import {
+  calculateCosts,
+  generateInternalEan,
+  prorateShippingShares,
+} from "./catalogCalculations";
 import { toUserMessage } from "../../lib/errors";
 import { supabase, type CatalogSheetPayload } from "../../lib/supabase";
 import {
@@ -31,7 +39,7 @@ type Media = NonNullable<CatalogSheetPayload["media"]>[number] & {
   file?: File;
 };
 type SheetProduct = DbCatalogProduct & {
-  sheet_template?: "celular" | "accesorio" | "funda";
+  sheet_template?: "celular" | "accesorio" | "funda" | "generic";
   web_status?: "draft" | "published" | "paused";
   public_description?: string | null;
   internal_description?: string | null;
@@ -50,15 +58,22 @@ interface Props {
   models: MasterModel[];
   locations?: MasterLocation[];
   onSuccess: (message: string) => void;
+  onMastersChanged?: () => void;
 }
 const empty: CatalogSheetValues = {
   isNew: true,
   template: "accesorio",
+  typeId: "",
+  attributeValues: {},
   name: "",
   category: "",
   brand: "",
   model: "",
   cost: "",
+  costComponents: [],
+  supplierCode: "",
+  secondaryCode: "",
+  supplierId: "",
   price: "0",
   description: "",
   internalDescription: "",
@@ -96,6 +111,7 @@ export const CatalogSheetModal: React.FC<Props> = ({
   models,
   locations = [],
   onSuccess,
+  onMastersChanged,
 }) => {
   const formId = useId();
   const sellableLocations = getSellableLocations(locations);
@@ -114,7 +130,44 @@ export const CatalogSheetModal: React.FC<Props> = ({
     reset,
     formState: { errors, dirtyFields, submitCount },
   } = form;
+  const { fields: costFields, append: addCost, remove: removeCost } = useFieldArray({
+    control: form.control, name: "costComponents",
+  });
   const template = watch("template");
+  const typeId = watch("typeId");
+  const [catalogTypes, setCatalogTypes] = useState<CatalogType[]>([]);
+  const [manageTypes, setManageTypes] = useState(false);
+  const selectedType = catalogTypes.find((item) => item.id === typeId) ?? catalogTypes.find((item) =>
+    item.code === `SHEET-${template.toUpperCase()}`
+      && (!product || product.product_type_id === item.id || Boolean(dirtyFields.template) || Boolean(dirtyFields.typeId)),
+  );
+  const cost = watch("cost");
+  const price = watch("price");
+  const costComponents = watch("costComponents");
+  const [costComponentsDirty, setCostComponentsDirty] = useState(false);
+  const [shipping, setShipping] = useState("");
+  const [shippingUnits, setShippingUnits] = useState("1");
+  const shippingProration = shipping.trim()
+    ? prorateShippingShares(Number(shipping), Number(shippingUnits))
+    : null;
+  const [suppliers, setSuppliers] = useState<
+    Array<{ id: string; display_name: string; is_active: boolean }>
+  >([]);
+  const [previousCost, setPreviousCost] = useState<number | null>(null);
+  const [previousDirectCost, setPreviousDirectCost] = useState<number | null>(null);
+  const effectiveDirectCost = product && cost.trim() === ""
+    ? (previousDirectCost ?? 0)
+    : (Number(cost) || 0);
+  const costTotals = calculateCosts(
+    effectiveDirectCost,
+    costComponents.map((item) => Number(item.amount) || 0),
+    Number(price) || 0,
+  );
+  const [hasSales, setHasSales] = useState(false);
+  const [baseBarcode, setBaseBarcode] = useState("");
+  const [baseBarcodeDirty, setBaseBarcodeDirty] = useState(false);
+  const [pendingValues, setPendingValues] = useState<CatalogSheetValues | null>(null);
+  const [changes, setChanges] = useState<string[]>([]);
   const brand = watch("brand");
   const model = watch("model");
   const capacity = watch("capacity");
@@ -139,19 +192,35 @@ export const CatalogSheetModal: React.FC<Props> = ({
   const [newCode, setNewCode] = useState("");
   const [confirmRecode, setConfirmRecode] = useState(false);
   const [newColor, setNewColor] = useState("");
+  const [sharedStockCost, setSharedStockCost] = useState("");
+  const editedStockCosts = useRef(new Set<string>());
+  // El formulario se reinicia solo al abrir o cambiar de producto (por id): si la
+  // lista se recarga y llega un objeto nuevo del mismo producto, no se pierde lo editado.
+  const productRef = useRef(product);
+  productRef.current = product;
+  const loadedUpdatedAt = useRef<string | null>(product?.updated_at ?? null);
+  const productId = product?.id ?? null;
   useEffect(() => {
     if (!isOpen) return;
     let alive = true;
+    const product = productRef.current;
+    loadedUpdatedAt.current = product?.updated_at ?? null;
     reset(
       product
         ? {
             isNew: false,
             template: product.sheet_template ?? "accesorio",
+            typeId: product.product_type_id ?? "",
+            attributeValues: product.type_attributes ?? {},
             name: product.internal_name,
             category: product.category_id ?? "",
             brand: product.brand_id ?? "",
             model: product.model_id ?? "",
             cost: "",
+            costComponents: [],
+            supplierCode: product.supplier_code ?? "",
+            secondaryCode: product.secondary_code ?? "",
+            supplierId: product.preferred_supplier_id ?? "",
             price: String(product.base_sale_price),
             description: product.public_description ?? "",
             internalDescription: product.internal_description ?? "",
@@ -174,6 +243,19 @@ export const CatalogSheetModal: React.FC<Props> = ({
     setStockEnabled(!product);
     setNewCode("");
     setNewColor("");
+    setCostComponentsDirty(false);
+    setShipping("");
+    setShippingUnits("1");
+    setPreviousCost(null);
+    setPreviousDirectCost(null);
+    setHasSales(false);
+    setBaseBarcode(
+      getActiveBarcode(product?.product_identifiers?.filter((item) => item.variant_id === null)),
+    );
+    setBaseBarcodeDirty(false);
+    setPendingValues(null);
+    setSharedStockCost("");
+    editedStockCosts.current.clear();
     setConfirmRecode(false);
     setLoadFailed(false);
     setVariants(
@@ -199,6 +281,18 @@ export const CatalogSheetModal: React.FC<Props> = ({
           .eq("is_active", true)
           .order("name");
         if (colorResult.error) throw colorResult.error;
+        const loadedTypes = await loadCatalogTypes();
+        if (alive) {
+          setCatalogTypes(loadedTypes);
+          if (product && product.sheet_template !== "generic"
+            && !loadedTypes.some((type) => type.id === product.product_type_id && type.sheet_template === product.sheet_template
+              && !type.code?.startsWith("SHEET-"))) {
+            setValue("typeId", "");
+          }
+        }
+        const supplierResult = await supabase.rpc("list_catalog_suppliers");
+        if (supplierResult.error) throw supplierResult.error;
+        if (alive) setSuppliers(supplierResult.data ?? []);
         let loadedMedia: Media[] = [];
         let loadedModels: string[] = [];
         if (product) {
@@ -219,6 +313,40 @@ export const CatalogSheetModal: React.FC<Props> = ({
           ]);
           if (mediaResult.error) throw mediaResult.error;
           if (modelResult.error) throw modelResult.error;
+          const [componentResult, costResult, salesResult] = await Promise.all([
+            supabase
+              .from("product_cost_components")
+              .select("concept,amount")
+              .eq("product_id", product.id)
+              .eq("is_active", true),
+            supabase.rpc("get_catalog_sheet_cost", { p_product_id: product.id }),
+            supabase.rpc("product_has_sales", { product_id: product.id }),
+          ]);
+          if (componentResult.error) throw componentResult.error;
+          if (costResult.error) throw costResult.error;
+          const components = (componentResult.data ?? []).map((item) => ({
+            concept: item.concept,
+            amount: String(item.amount),
+          }));
+          if (alive) {
+            setValue("costComponents", components);
+            setHasSales(!salesResult.error && salesResult.data === true);
+            const costData = costResult.data as
+              | number
+              | { direct_cost?: number; effective_cost?: number }
+              | null;
+            if (costData && typeof costData === "object") {
+              const directCost = Number(costData.direct_cost ?? 0);
+              const effectiveCost = Number(costData.effective_cost ?? directCost);
+              setPreviousCost(effectiveCost);
+              setPreviousDirectCost(directCost);
+              setValue("cost", String(directCost));
+            } else if (typeof costData === "number") {
+              setPreviousCost(costData);
+              setPreviousDirectCost(costData);
+              setValue("cost", String(costData));
+            }
+          }
           loadedMedia = mediaResult.data ?? [];
           loadedModels = (modelResult.data ?? []).map((item) => item.model_id);
         }
@@ -240,7 +368,7 @@ export const CatalogSheetModal: React.FC<Props> = ({
     return () => {
       alive = false;
     };
-  }, [isOpen, product, reset]);
+  }, [isOpen, productId, reset, setValue]);
   useEffect(() => {
     if (!isOpen || product || nameEdited) return;
     setValue(
@@ -250,7 +378,7 @@ export const CatalogSheetModal: React.FC<Props> = ({
           ? "Celular"
           : template === "funda"
             ? "Funda"
-            : "Accesorio",
+            : template === "generic" ? selectedType?.name ?? "Producto" : "Accesorio",
         brands.find((item) => item.id === brand)?.name,
         models.find((item) => item.id === model)?.name,
         capacity,
@@ -262,6 +390,7 @@ export const CatalogSheetModal: React.FC<Props> = ({
     product,
     nameEdited,
     template,
+    selectedType?.name,
     brand,
     model,
     capacity,
@@ -338,6 +467,16 @@ export const CatalogSheetModal: React.FC<Props> = ({
     }
     setError(null);
     if (variantsDirty && variants.some(hasInvalidOwnPrice)) return;
+    if (values.template === "generic" && !selectedType) { setError("Elegí un tipo válido."); return; }
+    if (selectedType) {
+      for (const attr of selectedType.product_type_attributes.filter((item) => item.is_active)) {
+        const value = values.attributeValues[attr.key];
+        if (attr.required && (value === undefined || value === "")) { setError(`Completá ${attr.label}.`); return; }
+        if (attr.kind === "number" && value !== undefined && value !== "" && !Number.isFinite(Number(value))) {
+          setError(`Ingresá un número válido para ${attr.label}.`); return;
+        }
+      }
+    }
     setSaving(true);
     try {
       const payload: CatalogSheetPayload = product ? { id: product.id } : {};
@@ -345,13 +484,40 @@ export const CatalogSheetModal: React.FC<Props> = ({
       if (!product || dirtyFields.category)
         payload.category_id = values.category;
       if (!product || dirtyFields.brand) payload.brand_id = values.brand;
-      if (!product || dirtyFields.template)
+      if (!product || dirtyFields.template || dirtyFields.typeId)
         payload.sheet_template = values.template;
+      if (selectedType) {
+        payload.product_type_id = selectedType.id;
+        payload.type_attributes = Object.fromEntries(
+          (selectedType?.product_type_attributes ?? []).filter((attr) => attr.is_active).flatMap((attr) => {
+            const value = values.attributeValues[attr.key];
+            if (value === "" || value === undefined) return [];
+            return [[attr.key, attr.kind === "number" ? Number(value) : value]];
+          }),
+        );
+      }
       if (!product || dirtyFields.model || dirtyFields.template)
         payload.model_id = values.template === "celular" ? values.model : null;
       if (!product || dirtyFields.price)
         payload.base_sale_price = Number(values.price);
-      if (values.cost.trim()) payload.base_cost = Number(values.cost);
+      const hasDirectCostUpdate =
+        !product || (Boolean(dirtyFields.cost) && values.cost.trim() !== "");
+      if (hasDirectCostUpdate || costComponentsDirty) {
+        if (!product || values.cost.trim() !== "") {
+          payload.direct_cost = Number(values.cost);
+        }
+        payload.cost_components = values.costComponents.map((item) => ({
+          concept: item.concept,
+          amount: Number(item.amount),
+        }));
+      }
+      if (baseBarcodeDirty) payload.barcode = baseBarcode.trim() || null;
+      if (!product || dirtyFields.supplierCode)
+        payload.supplier_code = values.supplierCode.trim() || null;
+      if (!product || dirtyFields.secondaryCode)
+        payload.secondary_code = values.secondaryCode.trim() || null;
+      if (!product || dirtyFields.supplierId)
+        payload.preferred_supplier_id = values.supplierId || null;
       if (!product || dirtyFields.internalDescription)
         payload.internal_description = values.internalDescription?.trim() || null;
       if (stockEnabled) {
@@ -427,7 +593,7 @@ export const CatalogSheetModal: React.FC<Props> = ({
       }
       const { error: saveError } = await supabase.rpc(
         "save_catalog_product_sheet",
-        { payload, p_expected_updated_at: product?.updated_at ?? null },
+        { payload, p_expected_updated_at: loadedUpdatedAt.current },
       );
       if (saveError) throw saveError;
       onSuccess(
@@ -442,13 +608,106 @@ export const CatalogSheetModal: React.FC<Props> = ({
       setSaving(false);
     }
   };
+  const requestSave = (values: CatalogSheetValues) => {
+    if (!product) {
+      void save(values);
+      return;
+    }
+    const changed: string[] = [];
+    if (dirtyFields.price && Number(values.price) !== product.base_sale_price) {
+      changed.push(`Precio: ${product.base_sale_price} → ${values.price}`);
+    }
+    const nextDirectCost = values.cost.trim() === ""
+      ? (previousDirectCost ?? 0)
+      : Number(values.cost);
+    const nextCost = calculateCosts(
+      nextDirectCost,
+      values.costComponents.map((item) => Number(item.amount)),
+      0,
+    ).effective;
+    const hasCostUpdate =
+      (Boolean(dirtyFields.cost) && values.cost.trim() !== "") || costComponentsDirty;
+    if (hasCostUpdate && previousCost !== nextCost) {
+      changed.push(`Costo efectivo: ${previousCost ?? "desconocido"} → ${nextCost}`);
+    }
+    if (
+      (dirtyFields.template && values.template !== product.sheet_template)
+      || (dirtyFields.typeId && values.typeId !== (product.product_type_id ?? ""))
+    ) {
+      const oldType =
+        catalogTypes.find((item) => item.id === product.product_type_id)?.name
+        ?? product.sheet_template
+        ?? "accesorio";
+      const newType = selectedType?.name ?? values.template;
+      changed.push(`Tipo: ${oldType} → ${newType}`);
+    }
+    const oldBaseBarcode = getActiveBarcode(
+      product.product_identifiers?.filter((item) => item.variant_id === null),
+    );
+    if (baseBarcodeDirty && baseBarcode.trim() !== oldBaseBarcode) {
+      changed.push(
+        `Código de barras: ${oldBaseBarcode || "Sin código"} → ${baseBarcode.trim() || "Sin código"}`,
+      );
+    }
+    for (const variant of variants) {
+      const previous = product.product_variants?.find((item) => item.id === variant.id);
+      const oldBarcode = getActiveBarcode(previous?.product_identifiers);
+      const nextBarcode = (variant.barcode ?? "").trim();
+      if (nextBarcode !== oldBarcode) {
+        changed.push(
+          `Código de barras ${variant.name}: ${oldBarcode || "Sin código"} → ${nextBarcode || "Sin código"}`,
+        );
+      }
+      const prevPrice =
+        previous?.final_price_ars == null ? null : Number(previous.final_price_ars);
+      const nextPrice =
+        variant.final_price_mode === "own" ? (variant.final_price_ars ?? null) : null;
+      if (previous && prevPrice !== nextPrice) {
+        const prevLabel = prevPrice == null ? "Heredado" : `$${prevPrice}`;
+        const nextLabel = nextPrice == null ? "Heredado" : `$${nextPrice}`;
+        changed.push(`Precio ${variant.name}: ${prevLabel} → ${nextLabel}`);
+      } else if (!previous && nextPrice != null) {
+        changed.push(`Precio ${variant.name}: Nuevo → $${nextPrice}`);
+      }
+      if (previous && (previous.is_active !== false) !== (variant.is_active !== false)) {
+        const prevState = previous.is_active !== false ? "Activa" : "Inactiva";
+        const nextState = variant.is_active !== false ? "Activa" : "Inactiva";
+        changed.push(`Estado ${variant.name}: ${prevState} → ${nextState}`);
+      }
+    }
+    if (!changed.length) {
+      void save(values);
+      return;
+    }
+    setChanges(changed);
+    setPendingValues(values);
+  };
+  const generateBarcode = async (index: number) => {
+    setError(null);
+    try {
+      for (let attempt = 0; attempt < 12; attempt += 1) {
+        const candidate = generateInternalEan();
+        if (baseBarcode === candidate || variants.some((variant) => variant.barcode === candidate)) continue;
+        const result = await supabase.from("product_identifiers").select("id").eq("normalized_value", candidate).limit(1);
+        if (result.error) throw result.error;
+        if (!result.data?.length) {
+          if (index === -1) { setBaseBarcode(candidate); setBaseBarcodeDirty(true); }
+          else changeVariant(index, { barcode: candidate });
+          return;
+        }
+      }
+      throw new Error("No se pudo generar un código libre. Reintentá.");
+    } catch (err) { setError(dbMessage(err)); }
+  };
   const publish = async () => {
     if (!product || saving) return;
     if (
       Object.keys(dirtyFields).length ||
       variantsDirty ||
       mediaDirty ||
-      compatibleDirty
+      compatibleDirty ||
+      costComponentsDirty ||
+      baseBarcodeDirty
     ) {
       setError("Guardá los cambios antes de publicar o pausar.");
       return;
@@ -515,7 +774,13 @@ export const CatalogSheetModal: React.FC<Props> = ({
         title={product ? "Ficha de producto" : "Nuevo producto"}
         subtitle={
           product
-            ? `Código ${product.internal_code} · ${product.web_status === "published" ? "Publicado" : product.web_status === "paused" ? "Pausado" : "Borrador"}`
+            ? `Código ${product.internal_code} · ${
+                product.web_status === "published"
+                  ? "Publicado"
+                  : product.web_status === "paused"
+                    ? "Pausado"
+                    : "Borrador"
+              }`
             : "Se crea en borrador. El código se asigna automáticamente."
         }
         icon={Package}
@@ -538,7 +803,7 @@ export const CatalogSheetModal: React.FC<Props> = ({
         <form
           id={formId}
           noValidate
-          onSubmit={handleSubmit(save, () => setError(null))}
+          onSubmit={handleSubmit(requestSave, () => setError(null))}
           style={{ display: "grid", gap: 14, padding: 4 }}
         >
           {missing.length > 0 && (
@@ -555,10 +820,29 @@ export const CatalogSheetModal: React.FC<Props> = ({
           <div className="erp-form-row">
             <Field label="Tipo" required error={errors.template?.message}>
               {(a11y) => (
-                <select {...a11y} className="erp-form-select" {...register("template")} required>
-                  <option value="celular">Celular</option>
-                  <option value="accesorio">Accesorio</option>
-                  <option value="funda">Funda</option>
+                <select {...a11y} className="erp-form-select" required
+                  value={typeId ? `${template === "generic" ? "generic" : "custom"}:${typeId}` : template}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    if (value.startsWith("generic:") || value.startsWith("custom:")) {
+                      const id = value.slice(value.indexOf(":") + 1);
+                      const selected = catalogTypes.find((item) => item.id === id);
+                      setValue("template", selected?.sheet_template ?? "generic", { shouldDirty: true });
+                      setValue("typeId", id, { shouldDirty: true });
+                    } else {
+                      setValue("template", value as "celular" | "accesorio" | "funda", { shouldDirty: true });
+                      setValue("typeId", "", { shouldDirty: true });
+                    }
+                    setValue("attributeValues", {}, { shouldDirty: true });
+                  }}>
+                  {(["celular", "accesorio", "funda"] as const).filter((value) =>
+                    catalogTypes.length === 0 || catalogTypes.some((type) => type.code === `SHEET-${value.toUpperCase()}`))
+                    .map((value) => <option key={value} value={value}>
+                      {catalogTypes.find((type) => type.code === `SHEET-${value.toUpperCase()}`)?.name
+                        ?? (value === "celular" ? "Celular" : value === "accesorio" ? "Accesorio" : "Funda")}
+                    </option>)}
+                  {catalogTypes.filter((item) => !item.code?.startsWith("SHEET-")).map((item) => <option
+                    value={`${item.sheet_template === "generic" ? "generic" : "custom"}:${item.id}`} key={item.id}>{item.name}</option>)}
                 </select>
               )}
             </Field>
@@ -579,6 +863,22 @@ export const CatalogSheetModal: React.FC<Props> = ({
               )}
             </Field>
           </div>
+          <button type="button" className="btn-secondary" onClick={() => setManageTypes(true)}>Gestionar tipos, categorías, marcas y modelos</button>
+          {selectedType?.product_type_attributes.filter((attr) => attr.is_active)
+            .sort((a, b) => a.position - b.position).map((attr) => <Field key={attr.key} label={attr.label} required={attr.required}>
+              {(a11y) => <Controller control={form.control} name={`attributeValues.${attr.key}`} render={({ field }) => {
+                if (attr.kind === "boolean") return <select {...a11y} className="erp-form-select" value={String(field.value ?? "")}
+                  onChange={(event) => field.onChange(event.target.value === "" ? "" : event.target.value === "true")}>
+                  <option value="">Elegí una opción</option><option value="true">Sí</option><option value="false">No</option>
+                </select>;
+                if (attr.kind === "select") return <select {...a11y} className="erp-form-select" value={String(field.value ?? "")}
+                  onChange={field.onChange}><option value="">Elegí una opción</option>
+                  {attr.options.map((option) => <option key={option} value={option}>{option}</option>)}
+                </select>;
+                return <input {...a11y} className="erp-form-input" type={attr.kind === "number" ? "number" : "text"}
+                  value={String(field.value ?? "")} onChange={field.onChange} />;
+              }} />}
+            </Field>)}
           {template === "celular" ? (
             <Field label="Modelo" required={!product} error={errors.model?.message}>
               {(a11y) => (
@@ -591,26 +891,29 @@ export const CatalogSheetModal: React.FC<Props> = ({
               )}
             </Field>
           ) : (
-            <Field label="Sirve para" hint={models.length ? "Seleccioná uno o más modelos compatibles." : "No hay modelos para seleccionar."}>
+            <Field
+              label="Sirve para"
+              hint={
+                models.length
+                  ? "Seleccioná uno o más modelos compatibles."
+                  : "No hay modelos para seleccionar."
+              }
+            >
               {(a11y) => (
-                <select
+                <SearchableMultiSelect
                   {...a11y}
-                  className="erp-form-select"
-                  multiple
-                  size={Math.min(4, Math.max(2, models.length))}
-                  disabled={!models.length}
+                  options={models.map((m) => ({
+                    value: m.id,
+                    label: `${brands.find((b) => b.id === m.brand_id)?.name ?? ""} ${m.name}`.trim(),
+                  }))}
                   value={compatible}
-                  onChange={(e) => {
-                    setCompatible(Array.from(e.target.selectedOptions, (option) => option.value));
+                  disabled={!models.length}
+                  placeholder="Buscar modelo o marca"
+                  onChange={(next) => {
+                    setCompatible(next);
                     setCompatibleDirty(true);
                   }}
-                >
-                  {models.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {brands.find((b) => b.id === m.brand_id)?.name} {m.name}
-                    </option>
-                  ))}
-                </select>
+                />
               )}
             </Field>
           )}
@@ -636,7 +939,7 @@ export const CatalogSheetModal: React.FC<Props> = ({
                     ? "Celular"
                     : template === "funda"
                       ? "Funda"
-                      : "Accesorio",
+                      : template === "generic" ? selectedType?.name ?? "Producto" : "Accesorio",
                   brands.find((b) => b.id === brand)?.name,
                   models.find((m) => m.id === watch("model"))?.name,
                   watch("capacity"),
@@ -662,6 +965,160 @@ export const CatalogSheetModal: React.FC<Props> = ({
                 <input {...a11y} className="erp-form-input" inputMode="decimal" {...register("price")} required />
               )}
             </Field>
+          </div>
+          <p>
+            Costo efectivo: ${costTotals.effective.toFixed(2)} · Markup:{" "}
+            {costTotals.markup?.toFixed(2) ?? "N/A"}% · Margen:{" "}
+            {costTotals.margin?.toFixed(2) ?? "N/A"}%
+          </p>
+          <fieldset className="form-fieldset">
+            <legend>Otros costos por unidad</legend>
+            {costFields.map((field, index) => (
+              <div className="erp-form-row" key={field.id}>
+                <Field
+                  label={`Concepto ${index + 1}`}
+                  error={errors.costComponents?.[index]?.concept?.message}
+                >
+                  {(a11y) => (
+                    <input
+                      {...a11y}
+                      className="erp-form-input"
+                      {...register(`costComponents.${index}.concept`, {
+                        onChange: () => setCostComponentsDirty(true),
+                      })}
+                    />
+                  )}
+                </Field>
+                <Field
+                  label={`Monto ${index + 1}`}
+                  error={errors.costComponents?.[index]?.amount?.message}
+                >
+                  {(a11y) => (
+                    <input
+                      {...a11y}
+                      className="erp-form-input"
+                      inputMode="decimal"
+                      {...register(`costComponents.${index}.amount`, {
+                        onChange: () => setCostComponentsDirty(true),
+                      })}
+                    />
+                  )}
+                </Field>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => {
+                    removeCost(index);
+                    setCostComponentsDirty(true);
+                  }}
+                >
+                  Quitar costo
+                </button>
+              </div>
+            ))}
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => {
+                addCost({ concept: "", amount: "" });
+                setCostComponentsDirty(true);
+              }}
+            >
+              Agregar costo
+            </button>
+            <div className="erp-form-row">
+              <Field label="Envío total ARS">
+                {(a11y) => (
+                  <input
+                    {...a11y}
+                    className="erp-form-input"
+                    value={shipping}
+                    inputMode="decimal"
+                    onChange={(event) => setShipping(event.target.value)}
+                  />
+                )}
+              </Field>
+              <Field label="Unidades para prorratear">
+                {(a11y) => (
+                  <input
+                    {...a11y}
+                    className="erp-form-input"
+                    value={shippingUnits}
+                    inputMode="numeric"
+                    onChange={(event) => setShippingUnits(event.target.value)}
+                  />
+                )}
+              </Field>
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={!shippingProration}
+                onClick={() => {
+                  if (!shippingProration) return;
+                  addCost({ concept: "Envío", amount: String(shippingProration.perUnit) });
+                  setCostComponentsDirty(true);
+                }}
+              >
+                Agregar envío por unidad
+              </button>
+              {shippingProration && shippingProration.remainder > 0 && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => {
+                    addCost({
+                      concept: "Envío (última unidad)",
+                      amount: String(shippingProration.lastUnit),
+                    });
+                    setCostComponentsDirty(true);
+                  }}
+                >
+                  Agregar última unidad (${shippingProration.lastUnit.toFixed(2)})
+                </button>
+              )}
+            </div>
+            {shippingProration && shippingProration.remainder > 0 && (
+              <small className="erp-form-hint">
+                Prorrateo: {shippingProration.shares.length - 1} u. de $
+                {shippingProration.perUnit.toFixed(2)} + última unidad de $
+                {shippingProration.lastUnit.toFixed(2)} (residuo $
+                {shippingProration.remainder.toFixed(2)} en la última unidad).
+              </small>
+            )}
+          </fieldset>
+          <div className="erp-form-row">
+            <Field label="Proveedor">
+              {(a11y) => (
+                <select {...a11y} className="erp-form-select" {...register("supplierId")}>
+                  <option value="">Sin proveedor</option>
+                  {suppliers
+                    .filter((item) => item.is_active || item.id === product?.preferred_supplier_id)
+                    .map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.display_name}
+                        {item.is_active ? "" : " (inactivo)"}
+                      </option>
+                    ))}
+                </select>
+              )}
+            </Field>
+            <Field label="Código de proveedor">
+              {(a11y) => (
+                <input {...a11y} className="erp-form-input" {...register("supplierCode")} />
+              )}
+            </Field>
+            <Field label="Código secundario">
+              {(a11y) => (
+                <input {...a11y} className="erp-form-input" {...register("secondaryCode")} />
+              )}
+            </Field>
+          </div>
+          <div className="erp-form-row">
+            <Field label="Código de barras del producto">{(a11y) => <input {...a11y} className="erp-form-input"
+              value={baseBarcode} onChange={(event) => { setBaseBarcode(event.target.value); setBaseBarcodeDirty(true); }} />}</Field>
+            <button type="button" className="btn-secondary" onClick={() => void generateBarcode(-1)}>
+              Generar EAN-13 interno para producto
+            </button>
           </div>
           <fieldset className="form-fieldset" style={{ gridColumn: "1 / -1", minWidth: 0 }}>
             <legend>Colores</legend>
@@ -714,6 +1171,27 @@ export const CatalogSheetModal: React.FC<Props> = ({
                   : "No hay ubicaciones activas habilitadas para cargar stock inicial."}
               </p>
             )}
+            {stockEnabled && variants.some((variant) => variant.is_active !== false) && (
+              <Field label="Costo unitario para todas las variantes">
+                {(a11y) => (
+                  <input
+                    {...a11y}
+                    className="erp-form-input"
+                    inputMode="decimal"
+                    value={sharedStockCost}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      setSharedStockCost(value);
+                      variants.forEach((variant, index) => {
+                        if (editedStockCosts.current.has(variant.code) || !initialStock?.[index]?.quantity?.trim()) return;
+                        setValue(`initialStock.${index}.unitCost`, value, { shouldDirty: true });
+                        setValue(`initialStock.${index}.confirmZeroCost`, false);
+                      });
+                    }}
+                  />
+                )}
+              </Field>
+            )}
             {variants.map((v, i) => {
               const showStock = stockEnabled && v.is_active !== false;
               const stockErrors = errors.initialStock?.[i];
@@ -738,7 +1216,14 @@ export const CatalogSheetModal: React.FC<Props> = ({
                             type="number"
                             min="1"
                             step="1"
-                            {...register(`initialStock.${i}.quantity`)}
+                            {...register(`initialStock.${i}.quantity`, {
+                              onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
+                                if (event.target.value && sharedStockCost && !editedStockCosts.current.has(v.code)) {
+                                  setValue(`initialStock.${i}.unitCost`, sharedStockCost, { shouldDirty: true });
+                                  setValue(`initialStock.${i}.confirmZeroCost`, false);
+                                }
+                              },
+                            })}
                           />
                         )}
                       </Field>
@@ -771,13 +1256,23 @@ export const CatalogSheetModal: React.FC<Props> = ({
                       <div>
                         <Field label={`Costo unitario inicial ${v.name}`} error={stockErrors?.unitCost?.message}>
                           {(a11y) => (
-                            <input
-                              {...a11y}
-                              className="erp-form-input"
-                              inputMode="decimal"
-                              {...register(`initialStock.${i}.unitCost`, {
-                                onChange: () => setValue(`initialStock.${i}.confirmZeroCost`, false),
-                              })}
+                            <Controller
+                              name={`initialStock.${i}.unitCost`}
+                              control={form.control}
+                              render={({ field }) => (
+                                <input
+                                  {...a11y}
+                                  {...field}
+                                  value={field.value ?? (editedStockCosts.current.has(v.code) ? "" : sharedStockCost)}
+                                  className="erp-form-input"
+                                  inputMode="decimal"
+                                  onChange={(event) => {
+                                    editedStockCosts.current.add(v.code);
+                                    field.onChange(event);
+                                    setValue(`initialStock.${i}.confirmZeroCost`, false);
+                                  }}
+                                />
+                              )}
                             />
                           )}
                         </Field>
@@ -833,6 +1328,9 @@ export const CatalogSheetModal: React.FC<Props> = ({
                     </div>
                   </div>
                   <div className="erp-form-row" style={{ alignItems: "center" }}>
+                    <button type="button" className="btn-secondary" onClick={() => void generateBarcode(i)}>
+                      Generar EAN-13 interno
+                    </button>
                     <Field label="Código de barras">
                       {(a11y) => (
                         <input
@@ -1110,6 +1608,42 @@ export const CatalogSheetModal: React.FC<Props> = ({
           )}
         </form>
       </Modal>
+      <CatalogTypesManagement isOpen={manageTypes} onClose={() => setManageTypes(false)}
+        categories={categories} brands={brands} models={models} onChanged={(id) => {
+          onMastersChanged?.();
+          void loadCatalogTypes().then((items) => {
+            setCatalogTypes(items);
+            const saved = items.find((item) => item.id === id);
+            if (saved) {
+              setValue("template", saved.sheet_template, { shouldDirty: true });
+              setValue("typeId", saved.id, { shouldDirty: true });
+              setValue("attributeValues", {}, { shouldDirty: true });
+            }
+          }).catch((error: unknown) => setError(dbMessage(error)));
+        }} />
+      <ConfirmDialog
+        isOpen={Boolean(pendingValues)}
+        title="Confirmar cambios sensibles"
+        message={(() => {
+          const hasStock = Boolean(
+            product?.stock_balances?.some((balance) => Number(balance.quantity_on_hand) !== 0),
+          );
+          const warnings: string[] = [];
+          if (hasStock) warnings.push("Este producto tiene stock.");
+          if (hasSales) warnings.push("Este producto tiene ventas registradas.");
+          return warnings.length
+            ? `${changes.join("; ")}. ${warnings.join(" ")}`
+            : changes.join("; ");
+        })()}
+        confirmLabel="Guardar cambios"
+        variant="warning"
+        onConfirm={() => {
+          const values = pendingValues;
+          setPendingValues(null);
+          if (values) void save(values);
+        }}
+        onCancel={() => setPendingValues(null)}
+      />
       <ConfirmDialog
         isOpen={confirmRecode}
         title="Recodificar producto"

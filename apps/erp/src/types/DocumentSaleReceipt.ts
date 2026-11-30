@@ -17,6 +17,9 @@ export interface DocumentSaleReceiptPayment {
   amount: number;
   currency_code: string;
   occurred_at: string;
+  installment_count?: number;
+  surcharge_percent?: number;
+  surcharge_amount?: number;
   reversed: boolean;
 }
 

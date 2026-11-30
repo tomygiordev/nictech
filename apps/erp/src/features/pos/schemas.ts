@@ -70,6 +70,9 @@ export const posPaymentLineSchema = z.object({
   cash_session_id: uuid.nullable(),
   amount: finiteAmount.positive(),
   currency_code: currencyCode.optional(),
+  installment_count: z.number().int().min(1).max(60).optional(),
+  surcharge_percent: z.number().finite().min(0).max(500).optional(),
+  surcharge_amount: finiteAmount.nonnegative().optional(),
 });
 
 export const saleSchema: z.ZodType<PosSaleInput> = z.object({
@@ -101,6 +104,8 @@ export const saleSchema: z.ZodType<PosSaleInput> = z.object({
 
 export const invoiceSaleSchema: z.ZodType<PosInvoiceSaleInput> = saleSchema.and(z.object({
   invoiceKind: z.enum(["fiscal", "non_fiscal"]),
+  shippingChargedArs: finiteAmount.nonnegative().optional(),
+  shippingCostArs: finiteAmount.nonnegative().optional(),
 }));
 
 export type SaleFormInput = z.infer<typeof saleSchema>;

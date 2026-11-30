@@ -5,7 +5,7 @@ const fs = require("fs");
 const { pathToFileURL } = require("url");
 const { startUpdateChecks } = require("./updater.cjs");
 
-const MANUAL_FILENAME = "Manual_Operativo_ERP_NicTech.pdf";
+const MANUAL_FILENAME = "Manual_Operativo_ERP_Nictech.pdf";
 const bundledManualUrl = pathToFileURL(path.join(__dirname, "../dist", MANUAL_FILENAME)).href;
 const distIndexPath = path.join(__dirname, "../dist/index.html");
 const distIndexUrl = pathToFileURL(distIndexPath).href;
@@ -87,7 +87,7 @@ function createMainWindow() {
     minWidth: 1024,
     minHeight: 700,
     backgroundColor: "#0f172a",
-    title: "NicTech ERP — Sistema de Gestión",
+    title: "Nictech ERP — Sistema de Gestión",
     icon: path.join(__dirname, app.isPackaged
       ? "../dist/brand/nictech-symbol.png"
       : "../public/brand/nictech-symbol.png"),

@@ -68,7 +68,7 @@ test("installed ERP only prompts once per downloaded version and can restart now
   assert.equal(dialog.showMessageBox.mock.callCount(), 1);
   const [parent, { message, buttons, cancelId }] = dialog.showMessageBox.mock.calls[0].arguments;
   assert.equal(parent, window);
-  assert.equal(message, "Hay una nueva versión de NicTech ERP (v0.2.1) lista. ¿Reiniciar ahora para actualizar?");
+  assert.equal(message, "Hay una nueva versión de Nictech ERP (v0.2.1) lista. ¿Reiniciar ahora para actualizar?");
   assert.deepEqual(buttons, ["Reiniciar ahora", "Más tarde"]);
   assert.equal(cancelId, 1);
   assert.equal(autoUpdater.quitAndInstall.mock.callCount(), 1);

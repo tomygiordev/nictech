@@ -1,23 +1,35 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { App } from "../../App";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ErpAuthContext } from "../../auth/ErpAuthContext";
+import { ErpAuthContext, type ErpAuthContextValue } from "../../auth/ErpAuthContext";
 import { RepairsWorkspace } from "./RepairsWorkspace";
 import * as api from "./api";
 
 vi.mock("../../lib/supabase", () => ({
   supabase: {
-    from: () => {
+    from: (table: string) => {
+      const data = table === "repair_orders_overview" ? [{
+        id: "11111111-1111-4111-8111-111111111111", order_code: "REP-0001", customer_name: "Ana Pérez",
+        brand: "Samsung", model: "Galaxy S23", status: "Diagnóstico", status_is_terminal: false,
+      }] : [];
       const chain = {
         select: () => chain,
         eq: () => chain,
         order: () => chain,
         then: (resolve: (v: unknown) => unknown, reject: (r: unknown) => unknown) =>
-          Promise.resolve({ data: [], error: null }).then(resolve, reject),
+          Promise.resolve({ data, error: null }).then(resolve, reject),
       };
       return chain;
     },
   },
+}));
+
+vi.mock("../quotes/api", () => ({ listQuotes: vi.fn().mockResolvedValue([]) }));
+vi.mock("../system/api", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../system/api")>(),
+  listSystemSettings: vi.fn().mockResolvedValue([]),
 }));
 
 vi.mock("./api", async (importOriginal) => {
@@ -118,11 +130,11 @@ const deliveredWithoutWarranty: api.RepairOrderOverview = {
   warranty_ends_at: null,
 };
 
-function renderWorkspace() {
+function renderWorkspace(userId?: string) {
   return render(
     <ErpAuthContext.Provider
       value={{
-        session: null,
+        session: userId ? { user: { id: userId } } as NonNullable<ErpAuthContextValue["session"]> : null,
         organizationId: "org-1",
         branchIds: ["branch-1"],
         permissions: ["repairs.view", "repairs.manage", "costs.view"],
@@ -185,6 +197,75 @@ beforeEach(() => {
 });
 
 describe("RepairsWorkspace", () => {
+  it("pide al servidor el rango al aplicar y lo quita al limpiar", async () => {
+    const { listRepairOrders } = api;
+    renderWorkspace();
+    await waitFor(() => expect(listRepairOrders).toHaveBeenCalled());
+    fireEvent.click(await screen.findByText("Filtros avanzados"));
+    fireEvent.change(screen.getByLabelText("Ingreso desde"), { target: { value: "2025-03-01" } });
+    fireEvent.change(screen.getByLabelText("Ingreso hasta"), { target: { value: "2025-03-02" } });
+    fireEvent.click(screen.getByRole("button", { name: "Aplicar" }));
+    await waitFor(() => expect(listRepairOrders).toHaveBeenLastCalledWith({ from: "2025-03-01", to: "2025-03-02" }));
+    fireEvent.click(screen.getByRole("button", { name: "Limpiar" }));
+    await waitFor(() => expect(listRepairOrders).toHaveBeenLastCalledWith());
+  });
+
+  it("muestra todas las órdenes por defecto y filtra las activas", async () => {
+    const user = userEvent.setup();
+    renderWorkspace();
+    expect(await screen.findByText("REP-0001")).toBeInTheDocument();
+    expect(screen.getByText("REP-0003")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Órdenes de reparación" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Activas" }));
+    expect(screen.getByText("REP-0001")).toBeInTheDocument();
+    expect(screen.queryByText("REP-0003")).not.toBeInTheDocument();
+  });
+
+  it("abre presupuestos desde la ficha con la orden preseleccionada", async () => {
+    const user = userEvent.setup();
+    const permissions = ["dashboard.view", "repairs.view", "repairs.manage", "quotes.view", "quotes.manage"];
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ErpAuthContext.Provider value={{
+          session: {
+            access_token: "token", refresh_token: "refresh", token_type: "bearer", expires_in: 3600,
+            user: { id: "user", app_metadata: {}, user_metadata: {}, aud: "authenticated", created_at: "2026-01-01" },
+          },
+          organizationId: "org-1", branchIds: ["branch-1"], permissions, loading: false, error: null,
+          hasPermission: (permission) => permissions.includes(permission),
+        }}>
+          <App />
+        </ErpAuthContext.Provider>
+      </QueryClientProvider>,
+    );
+    await user.click(screen.getByRole("button", { name: "Servicio técnico" }));
+    const row = await screen.findByRole("button", { name: /REP-0001/ });
+    await user.click(within(row).getByRole("button", { name: "Ficha" }));
+    await user.click(await screen.findByRole("button", { name: "Crear presupuesto" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Nuevo presupuesto" }));
+    await dialog.findByRole("option", { name: /REP-0001/ });
+    await waitFor(() => expect(dialog.getByRole("combobox", { name: /Orden de reparación/ })).toHaveValue(baseOrder.id));
+  });
+
+  it("filtra órdenes propias y atrasadas sin incluir entregas", async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.listRepairOrders).mockResolvedValue([
+      { ...baseOrder, assigned_profile_id: "profile-1", due_at: "2020-01-01T00:00:00Z" },
+      { ...repairOrder, assigned_profile_id: "profile-2", due_at: "2999-01-01T00:00:00Z" },
+      { ...deliveredWithWarranty, assigned_profile_id: "profile-1", due_at: "2020-01-01T00:00:00Z" },
+    ]);
+    renderWorkspace("profile-1");
+    await screen.findByText("REP-0001");
+    await user.click(screen.getByRole("button", { name: "Mis órdenes" }));
+    expect(screen.getByText("REP-0001")).toBeInTheDocument();
+    expect(screen.queryByText("REP-0002")).not.toBeInTheDocument();
+    expect(screen.queryByText("REP-0003")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Atrasadas" }));
+    expect(screen.getByText("REP-0001")).toBeInTheDocument();
+    expect(screen.queryByText("REP-0002")).not.toBeInTheDocument();
+    expect(screen.queryByText("REP-0003")).not.toBeInTheDocument();
+  });
   it("normaliza los estados con tildes en lista, filtros, ficha e historial y cuenta solo entregas con garantía", async () => {
     const user = userEvent.setup();
     renderWorkspace();
@@ -281,17 +362,23 @@ describe("RepairsWorkspace", () => {
         reversal_of_payment_id: null,
         reason: "Seña inicial",
         occurred_at: "2026-10-01T14:00:00Z",
+        installment_count: 1,
+        surcharge_percent: 0,
+        surcharge_amount: 0,
       },
     ]);
     renderWorkspace();
 
     await user.click(await screen.findByRole("button", { name: /REP-0001/ }));
     const detailDialog = await screen.findByRole("dialog", { name: "Ficha de Reparación: REP-0001" });
-    const workSection = within(detailDialog).getByRole("region", { name: "Mano de obra y cobros" });
+    const workSection = within(detailDialog).getByRole("region", { name: "Trabajos y cobros" });
     const table = within(workSection).getByRole("table");
     expect(table).toHaveClass("flow-table", "flow-table--compact");
 
+    expect(within(table).getByText("Trabajo")).toBeInTheDocument();
     expect(within(table).getByText("Limpieza de conectores")).toBeInTheDocument();
+    expect(within(table).queryByText(/2\s*h/)).not.toBeInTheDocument();
+    expect(within(workSection).queryByText(/mano de obra|horas/i)).not.toBeInTheDocument();
     const laborAmount = within(table).getByText(/ARS\s*700,00/);
     expect(laborAmount).toHaveClass("amount-val");
     expect(laborAmount.closest("td")).toHaveClass("num");
@@ -300,5 +387,46 @@ describe("RepairsWorkspace", () => {
     expect(paymentAmount).toHaveClass("amount-val");
     expect(paymentAmount.closest("td")).toHaveClass("num");
     expect(within(table).getByRole("button", { name: "Revertir cobro" })).toBeInTheDocument();
+  });
+
+  it("filtra la lista desde el panel opcional de filtros avanzados y limpia correctamente", async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.listRepairOrders).mockResolvedValue([
+      {
+        ...baseOrder,
+        assigned_profile_id: "tech-1",
+        assigned_name: "Sofía Técnica",
+        equipment_type: "Smartphone",
+        opened_at: "2026-10-01T14:00:00Z",
+      },
+      {
+        ...repairOrder,
+        assigned_profile_id: "tech-2",
+        assigned_name: "Marcos Taller",
+        equipment_type: "Notebook",
+        opened_at: "2026-10-05T14:00:00Z",
+      },
+      deliveredWithWarranty,
+    ]);
+    renderWorkspace();
+
+    expect(await screen.findByText("REP-0001")).toBeInTheDocument();
+    expect(screen.getByText("REP-0002")).toBeInTheDocument();
+    expect(screen.getByText("REP-0003")).toBeInTheDocument();
+
+    await user.click(screen.getByText("Filtros avanzados"));
+    await user.selectOptions(screen.getByLabelText("Técnico"), "tech-2");
+    await user.selectOptions(screen.getByLabelText("Tipo de equipo"), "Notebook");
+    await user.selectOptions(screen.getByLabelText("Estado"), "repair");
+    await user.click(screen.getByRole("button", { name: "Aplicar" }));
+
+    expect(screen.queryByText("REP-0001")).not.toBeInTheDocument();
+    expect(screen.getByText("REP-0002")).toBeInTheDocument();
+    expect(screen.queryByText("REP-0003")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Limpiar" }));
+    expect(screen.getByText("REP-0001")).toBeInTheDocument();
+    expect(screen.getByText("REP-0002")).toBeInTheDocument();
+    expect(screen.getByText("REP-0003")).toBeInTheDocument();
   });
 });

@@ -7,6 +7,7 @@ const client = () => {
 };
 
 export interface QuoteOverview {
+  type?: "repair" | "commercial";
   id: string;
   repair_order_id: string;
   order_code: string;
@@ -133,22 +134,20 @@ export const listQuotes = async (): Promise<QuoteOverview[]> => {
 export const createRepairQuote = async (input: CreateQuoteInput): Promise<string> => {
   const currency = input.currencyCode || "ARS";
 
-  // Find active exchange rate snapshot for currency
-  const { data: snapshots, error: snapshotError } = await client()
-    .from("exchange_rate_snapshots")
-    .select("id")
-    .eq("quote_currency", currency)
-    .order("quoted_at", { ascending: false })
-    .limit(1);
+  const { data: snapshotId, error: snapshotError } = await client().rpc("get_quote_exchange_snapshot", {
+    target_repair_order_id: input.repairOrderId,
+    quote_currency: currency,
+  });
+  if (snapshotError?.code === "42501") {
+    throw new Error("Necesitás permiso para gestionar presupuestos en la sucursal de esta orden.");
+  }
   if (snapshotError) throw snapshotError;
-
-  if (!snapshots || snapshots.length === 0) {
+  if (!snapshotId) {
     throw new Error(
       `No hay una cotización FX aprobada para ${currency}. Registrala en Precios antes de emitir el presupuesto.`,
     );
   }
 
-  const snapshotId = snapshots[0].id;
   const opKey = `quote-create-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
   const formattedLines = input.lines.map((l) => ({

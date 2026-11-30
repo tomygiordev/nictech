@@ -27,6 +27,9 @@ import { useErpAuth } from "../../auth/ErpAuthContext";
 import { toUserMessage } from "../../lib/errors";
 import { formatCurrency, formatDate } from "../../lib/formatters";
 import { supabase } from "../../lib/supabase";
+import { CommercialQuoteModal } from "./CommercialQuoteModal";
+import { decideCommercialQuote, listCommercialQuotes } from "./commercialApi";
+import { printCommercialQuote } from "./commercialPrinting";
 import {
   QuoteOverview,
   listQuotes,
@@ -83,7 +86,10 @@ const QuoteStatusBadge = ({ quote, detail = false }: { quote: QuoteOverview; det
   );
 };
 
-export const QuotesWorkspace = () => {
+export const QuotesWorkspace = ({ initialRepairId, onInitialRepairHandled }: {
+  initialRepairId?: string | null;
+  onInitialRepairHandled?: () => void;
+}) => {
   const { hasPermission } = useErpAuth();
   const canManageQuotes = hasPermission("quotes.manage");
 
@@ -97,7 +103,9 @@ export const QuotesWorkspace = () => {
 
   // New Quote Modal
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);
+  const [isCommercialModalOpen, setIsCommercialModalOpen] = useState(false);
   const [repairOrders, setRepairOrders] = useState<RepairOrderOption[]>([]);
+  const [pendingRepairId, setPendingRepairId] = useState<string | null>(null);
   const [isLoadingQuotePrerequisites, setIsLoadingQuotePrerequisites] = useState(false);
   const [quotePrerequisitesError, setQuotePrerequisitesError] = useState<string | null>(null);
 
@@ -135,8 +143,17 @@ export const QuotesWorkspace = () => {
   const fetchQuotesData = useCallback(async () => {
     try {
       setLoading(true);
-      const data = await listQuotes();
-      setQuotes(data);
+      const [repair, commercial] = await Promise.allSettled([listQuotes(), listCommercialQuotes()]);
+      if (repair.status === "rejected" && commercial.status === "rejected") throw repair.reason;
+      setQuotes([
+        ...(repair.status === "fulfilled" ? repair.value : []),
+        ...(commercial.status === "fulfilled" ? commercial.value : []),
+      ].sort((a, b) => b.created_at.localeCompare(a.created_at)));
+      if (repair.status === "rejected" || commercial.status === "rejected") {
+        setFeedback({ type: "error", message: repair.status === "rejected"
+          ? "No se pudieron cargar los presupuestos de reparación."
+          : "No se pudieron cargar los presupuestos comerciales." });
+      }
     } catch (err) {
       console.error("Error al cargar presupuestos:", err);
       setFeedback({
@@ -204,8 +221,25 @@ export const QuotesWorkspace = () => {
     setIsNewModalOpen(true);
   };
 
+  useEffect(() => {
+    if (!initialRepairId || !canManageQuotes) return;
+    createForm.reset(emptyCreateQuote());
+    setPendingRepairId(initialRepairId);
+    setIsNewModalOpen(true);
+    onInitialRepairHandled?.();
+  }, [initialRepairId, canManageQuotes, createForm, onInitialRepairHandled]);
+
+  useEffect(() => {
+    if (!pendingRepairId || !repairOrders.some((order) => order.id === pendingRepairId)) return;
+    createForm.setValue("repairOrderId", pendingRepairId);
+    setPendingRepairId(null);
+  }, [pendingRepairId, repairOrders, createForm]);
+
   const closeNewQuoteModal = () => {
-    if (!submittingQuote) setIsNewModalOpen(false);
+    if (!submittingQuote) {
+      setIsNewModalOpen(false);
+      setPendingRepairId(null);
+    }
   };
 
   const openDecisionModal = (quote: QuoteOverview) => {
@@ -309,13 +343,22 @@ export const QuotesWorkspace = () => {
         .map((l) => `• ${l.description} (x${l.quantity}): ${formatCurrency(l.line_total, q.currency_code as "ARS" | "USD")}`)
         .join("\n");
 
-      const msg = `¡Hola ${q.customer_name}! Te compartimos el detalle de tu presupuesto de taller en NicTech:\n\n${statusIntro}\n🔧 *Orden:* ${q.order_code} (Versión ${q.version})\n\n📋 *Detalle de Trabajos y Repuestos:*\n${linesSummary || "• Diagnóstico y servicio técnico"}\n\n💵 *Total Final:* ${formatCurrency(q.total_amount, q.currency_code as "ARS" | "USD")}${q.expires_at ? `\n📅 *Válido hasta:* ${formatDate(q.expires_at)}` : ""}\n\n${token ? `Para confirmar o revisar podés responder a este mensaje o ingresar a tu orden con código: ${q.order_code}` : ""}\n\nCualquier consulta quedamos a tu disposición. ¡Saludos de NicTech!`;
+      const msg = [
+        `¡Hola ${q.customer_name}! Te compartimos tu presupuesto ${q.type === "commercial" ? "comercial" : "de taller"} en Nictech:`,
+        `${statusIntro}\n${q.type === "commercial" ? "*Presupuesto:*" : "🔧 *Orden:*"} ${q.order_code}`
+          + (q.type === "commercial" ? "" : ` (Versión ${q.version})`),
+        `📋 *Detalle de Trabajos y Repuestos:*\n${linesSummary || "• Diagnóstico y servicio técnico"}`,
+        `💵 *Total Final:* ${formatCurrency(q.total_amount, q.currency_code as "ARS" | "USD")}` +
+          (q.expires_at ? `\n📅 *Válido hasta:* ${formatDate(q.expires_at)}` : ""),
+        `${token ? `Para confirmar o revisar podés responder a este mensaje o ingresar a tu orden con código: ${q.order_code}` : ""}`,
+        `Cualquier consulta quedamos a tu disposición. ¡Saludos de Nictech!`,
+      ].join("\n\n");
 
       const url = rawPhone
         ? `https://wa.me/${rawPhone}?text=${encodeURIComponent(msg)}`
         : `https://api.whatsapp.com/send?text=${encodeURIComponent(msg)}`;
 
-      window.open(url, "_blank");
+      window.open(url, "_blank", "noopener,noreferrer");
     } catch (err) {
       setFeedback({
         type: "error",
@@ -330,10 +373,15 @@ export const QuotesWorkspace = () => {
     decisionForm.clearErrors("root.server");
 
     try {
-      await respondQuoteDecision(decisionModalQuote.id, values.decision, values.notes || undefined);
+      if (decisionModalQuote.type === "commercial") {
+        await decideCommercialQuote(decisionModalQuote.id, values.decision, values.notes || undefined);
+      } else {
+        await respondQuoteDecision(decisionModalQuote.id, values.decision, values.notes || undefined);
+      }
       setFeedback({
         type: "success",
-        message: `Decisión "${values.decision === "approved" ? "Aprobado" : "Rechazado"}" registrada exitosamente para la orden ${decisionModalQuote.order_code} v${decisionModalQuote.version}.`,
+        message: `Decisión "${values.decision === "approved" ? "Aprobado" : "Rechazado"}" registrada `
+          + `para ${decisionModalQuote.order_code}.`,
       });
       if (selectedQuote?.id === decisionModalQuote.id) {
         setSelectedQuote(null);
@@ -376,7 +424,7 @@ export const QuotesWorkspace = () => {
     <div className="flow-dashboard">
       <WorkspaceHeader
         title="Presupuestos comerciales"
-        description="Presupuestos técnicos versionados vinculados a órdenes de servicio, líneas detalladas de repuestos y mano de obra, emisión trazable y registro formal de respuesta del cliente."
+        description="Presupuestos de taller y comerciales, con detalle de ítems y decisión del cliente."
         badge={`${quotes.length} Presupuestos registrados`}
         badgeTone="neutral"
       />
@@ -441,6 +489,14 @@ export const QuotesWorkspace = () => {
 
             <button
               type="button"
+              className="btn-secondary"
+              onClick={() => setIsCommercialModalOpen(true)}
+              disabled={!canManageQuotes}
+            >
+              <Plus size={16} aria-hidden="true" /> Nuevo presupuesto comercial
+            </button>
+            <button
+              type="button"
               className="pag-btn"
               onClick={() => void fetchQuotesData()}
               title="Recargar datos"
@@ -463,7 +519,7 @@ export const QuotesWorkspace = () => {
 
         <div style={{ padding: "12px 16px", background: "var(--bg-app)", borderBottom: "1px solid var(--border-line)", display: "flex", alignItems: "center", gap: "8px", fontSize: "12px", color: "var(--text-muted)" }}>
           <Receipt size={15} style={{ color: "var(--brand-primary)", flexShrink: 0 }} aria-hidden="true" />
-          <span>Cada presupuesto está formalmente vinculado a una orden de taller con líneas inmutables y congelamiento de costos en base de datos.</span>
+          <span>Los presupuestos pueden ser comerciales o estar vinculados a una orden de taller.</span>
         </div>
 
         <div className="flow-table-wrapper">
@@ -471,6 +527,7 @@ export const QuotesWorkspace = () => {
             <thead>
               <tr>
                 <th>Nro / Orden</th>
+                <th>Tipo</th>
                 <th>Cliente & Contacto</th>
                 <th>Conceptos / Líneas</th>
                 <th>Validez</th>
@@ -482,13 +539,13 @@ export const QuotesWorkspace = () => {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={7} style={{ textAlign: "center", padding: "32px", color: "var(--text-muted)" }}>
+                  <td colSpan={8} style={{ textAlign: "center", padding: "32px", color: "var(--text-muted)" }}>
                     Cargando presupuestos desde la base de datos central...
                   </td>
                 </tr>
               ) : filteredQuotes.length === 0 ? (
                 <tr>
-                  <td colSpan={7} style={{ textAlign: "center", padding: "32px", color: "var(--text-muted)" }}>
+                  <td colSpan={8} style={{ textAlign: "center", padding: "32px", color: "var(--text-muted)" }}>
                     No hay presupuestos registrados en la base de datos central.
                   </td>
                 </tr>
@@ -501,13 +558,14 @@ export const QuotesWorkspace = () => {
                       <td className="nowrap">
                         <div style={{ display: "flex", flexDirection: "column", gap: "2px" }}>
                           <span className="type-badge green" style={{ fontFamily: "monospace", width: "fit-content" }}>
-                            {q.order_code} (v{q.version})
+                            {q.order_code}{q.type === "commercial" ? "" : ` (v${q.version})`}
                           </span>
                           <span style={{ fontSize: "11px", color: "var(--text-muted)" }}>
                             {formatDate(q.created_at)}
                           </span>
                         </div>
                       </td>
+                      <td>{q.type === "commercial" ? "Comercial" : "Reparación"}</td>
                       <td>
                         <strong>{q.customer_name}</strong>
                         {q.customer_phone && (
@@ -613,7 +671,9 @@ export const QuotesWorkspace = () => {
         <Modal
           isOpen={Boolean(selectedQuote)}
           onClose={() => setSelectedQuote(null)}
-          title={`Presupuesto: ${selectedQuote.order_code} (Versión ${selectedQuote.version})`}
+          title={`Presupuesto: ${selectedQuote.order_code}${
+            selectedQuote.type === "commercial" ? "" : ` (Versión ${selectedQuote.version})`
+          }`}
           subtitle={`Cliente: ${selectedQuote.customer_name} • Fecha: ${formatDate(selectedQuote.created_at)}`}
           icon={Receipt}
           maxWidth="680px"
@@ -658,7 +718,8 @@ export const QuotesWorkspace = () => {
                         <td>{l.line_number}</td>
                         <td>
                           <span className="type-badge blue">
-                            {l.kind === "product" ? "Repuesto" : l.kind === "service" ? "Mano de obra" : "Concepto"}
+                            {l.kind === "product" ? (selectedQuote.type === "commercial" ? "Producto" : "Repuesto")
+                              : l.kind === "service" ? "Trabajo" : "Concepto"}
                           </span>
                         </td>
                         <td>{l.description}</td>
@@ -694,6 +755,10 @@ export const QuotesWorkspace = () => {
             {/* Modal Actions */}
             <div className="erp-modal-footer">
               <div style={{ marginRight: "auto", display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                {selectedQuote.type === "commercial" && <button type="button" className="pag-btn" onClick={() => {
+                  try { printCommercialQuote(selectedQuote); }
+                  catch (err) { setFeedback({ type: "error", message: toUserMessage(err, "No se pudo imprimir.") }); }
+                }}>Imprimir presupuesto</button>}
                 <button
                   type="button"
                   className="pag-btn"
@@ -734,6 +799,11 @@ export const QuotesWorkspace = () => {
           </div>
         </Modal>
       )}
+
+      {isCommercialModalOpen && <CommercialQuoteModal onClose={() => setIsCommercialModalOpen(false)} onCreated={() => {
+        setIsCommercialModalOpen(false); setFeedback({ type: "success", message: "Presupuesto comercial creado." });
+        void fetchQuotesData();
+      }} />}
 
       {/* Modal: Registrar Decisión del Cliente */}
       {decisionModalQuote && (
@@ -994,7 +1064,7 @@ export const QuotesWorkspace = () => {
                                 },
                               })}
                             >
-                              <option value="service">Mano de obra</option>
+                              <option value="service">Trabajo</option>
                               <option value="product">Repuesto</option>
                               <option value="free_concept">Concepto</option>
                             </select>

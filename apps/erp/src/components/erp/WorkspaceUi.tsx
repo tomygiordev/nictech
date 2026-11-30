@@ -315,6 +315,7 @@ export const Modal: React.FC<ModalProps> = ({
       if (!isTopmostDialog()) return;
 
       if (e.key === "Escape") {
+        if (e.defaultPrevented) return;
         e.preventDefault();
         onCloseRef.current();
         return;

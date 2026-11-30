@@ -16,6 +16,8 @@ export const ErpAuthProvider = ({ children }: { children: React.ReactNode }) => 
   useEffect(() => {
     let mounted = true;
     let revision = 0;
+    let currentUserId: string | null = null;
+    let contextLoaded = false;
     let pendingLoad: ReturnType<typeof setTimeout> | undefined;
     let request: AbortController | undefined;
 
@@ -40,6 +42,7 @@ export const ErpAuthProvider = ({ children }: { children: React.ReactNode }) => 
         if (contextError) throw new Error(contextError.message);
         const context = parseErpContext(data);
         if (context.user_id !== nextSession.user.id) throw new Error("El contexto ERP no corresponde a la sesión actual.");
+        contextLoaded = true;
         setOrganizationId(context.organization_id);
         setBranchIds(context.branch_ids);
         setPermissions(context.permissions);
@@ -57,6 +60,12 @@ export const ErpAuthProvider = ({ children }: { children: React.ReactNode }) => 
 
     const acceptSession = (nextSession: Session | null, sessionError: string | null = null) => {
       if (!mounted) return;
+      if (nextSession && !sessionError && contextLoaded && currentUserId === nextSession.user.id) {
+        setSession(nextSession);
+        return;
+      }
+      currentUserId = nextSession?.user.id ?? null;
+      contextLoaded = false;
       revision += 1;
       clearTimeout(pendingLoad);
       request?.abort();
