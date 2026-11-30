@@ -14900,6 +14900,7 @@ export type Database = {
         Args: {
           operation_key: string
           operation_reason: string
+          p_installment_count?: number
           payment_amount: number
           payment_currency: string
           provider_reference?: string

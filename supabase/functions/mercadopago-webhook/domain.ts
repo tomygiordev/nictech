@@ -87,3 +87,11 @@ export function classifyArchivedPayment(status: ReturnType<typeof mapPaymentStat
   if (status === "refunded") return "refund";
   return "ignore";
 }
+
+/**
+ * Solo el cierre del pedido (pago cancelado) libera la reserva. Un pago individual rechazado no: la preferencia sigue
+ * pagable y el cliente puede reintentar con otra tarjeta. El aprobado la consume al asentar la venta en la base.
+ */
+export function shouldReleaseReservation(status: ReturnType<typeof mapPaymentStatus>): boolean {
+  return status === "cancelled";
+}

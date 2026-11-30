@@ -124,6 +124,31 @@ describe("cobro de reparación", () => {
       .toEqual(["cashSessionId", "exchangeSnapshotId"]);
     expect(schema.safeParse({ ...payment, cashSessionId: "caja-centro" }).success).toBe(true);
   });
+
+  it("usa una cuota por defecto y valida la cantidad de cuotas contra los planes activos", () => {
+    expect(paymentSchema.parse(payment).installmentCount).toBe(1);
+    expect(paymentSchema.parse({ ...payment, installmentCount: "6" }).installmentCount).toBe(6);
+    for (const installmentCount of ["", "0", "61", "1.5", "abc"]) {
+      expect(paymentSchema.safeParse({ ...payment, installmentCount }).error?.issues[0]?.path).toEqual(["installmentCount"]);
+    }
+    const plans = [{
+      id: payment.paymentMethodId,
+      installment_plans: [
+        { installment_count: 3, is_active: true },
+        { installment_count: 6, is_active: false },
+      ],
+    }];
+    const schema = createRepairPaymentSchema(
+      [{ id: payment.paymentMethodId, requires_cash_session: false }],
+      [{ id: payment.exchangeSnapshotId, quote_currency: "ARS" }],
+      [],
+      plans,
+    );
+    expect(schema.safeParse({ ...payment, installmentCount: "3" }).success).toBe(true);
+    expect(schema.safeParse({ ...payment, installmentCount: "6" }).error?.issues[0]?.path).toEqual(["installmentCount"]);
+    expect(schema.safeParse({ ...payment, installmentCount: "12" }).error?.issues[0]?.path).toEqual(["installmentCount"]);
+    expect(schema.safeParse({ ...payment, installmentCount: "1" }).success).toBe(true);
+  });
 });
 
 describe("consumo de repuestos", () => {

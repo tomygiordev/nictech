@@ -6,10 +6,16 @@ import {
   checkoutTotal,
   buildMercadoPagoItems,
   buildOrderItems,
+  buildReservationItems,
   confirmedPreferenceExpiry,
   isDefinitivePreferenceRejection,
+  parseReservationOutcome,
+  parseStockShortage,
   preferenceRequestedUntil,
   preferenceValidity,
+  reservationExpiry,
+  shortageTitle,
+  stockConflictMessage,
   validateCatalogItems,
   type ProductRecord,
   type VariantRecord,
@@ -159,6 +165,10 @@ Deno.serve(async (req) => {
     return jsonResponse(req, { error: "Los pagos están momentáneamente pausados. Intentá nuevamente en unos minutos." }, 503);
   }
 
+  // Reserva tomada y todavía sin preferencia en Mercado Pago: si la creación falla de forma no definitiva se devuelve.
+  let releaseOrderId: string | null = null;
+  let releaseOrganizationId: string | null = null;
+  let supabaseClient: ReturnType<typeof createClient> | null = null;
   try {
     const accessToken = requireEnvironment("MERCADOPAGO_ACCESS_TOKEN");
     const supabaseUrl = requireEnvironment("SUPABASE_URL");
@@ -166,6 +176,7 @@ Deno.serve(async (req) => {
     const supabase = createClient(supabaseUrl, supabaseKey, {
       auth: { persistSession: false, autoRefreshToken: false },
     });
+    supabaseClient = supabase;
 
     const body = await req.json() as RequestBody;
     assertUuid(body.checkout_id, "Identificador de checkout");
@@ -222,9 +233,26 @@ Deno.serve(async (req) => {
       p_method: Deno.env.get("ERP_MERCADOPAGO_PAYMENT_METHOD_ID")?.trim() || null,
       p_snapshot: Deno.env.get("ERP_STORE_EXCHANGE_SNAPSHOT_ID")?.trim() || null,
       p_items: requestedItems,
+      p_checkout: checkoutId,
     });
     if (preconditions.error || preconditions.data !== true) {
       console.error("ERP checkout preconditions failed", preconditions.error);
+      // Si el motivo es stock (ya vendido o reservado por otro cliente) se avisa con el producto afectado.
+      const diagnosis = await supabase.schema("erp").rpc("web_checkout_stock_shortage", {
+        p_org: organizationId,
+        p_location: Deno.env.get("ERP_STOREFRONT_LOCATION_ID")?.trim() || null,
+        p_items: requestedItems,
+        p_exclude_order: checkoutId,
+      });
+      const shortage = diagnosis.error ? null : parseStockShortage(diagnosis.data);
+      if (shortage) {
+        const title = shortageTitle(
+          shortage,
+          (productsResult.data ?? []) as ProductRecord[],
+          (variantsResult.data ?? []) as VariantRecord[],
+        );
+        return jsonResponse(req, { error: stockConflictMessage(title, shortage.available), code: "stock_unavailable" }, 409);
+      }
       return jsonResponse(req, { error: "No se puede iniciar el pago. Intentá más tarde o contactá al local." }, 409);
     }
     const resolvedPrices = await Promise.all(requestedItems.map(async (item) => {
@@ -261,6 +289,7 @@ Deno.serve(async (req) => {
     const persistedItems = buildOrderItems(validatedItems);
 
     let requestedUntil = preferenceRequestedUntil(Date.now());
+    let hasPreference = false;
     const { error: insertOrderError } = await supabase.from("orders").insert({
       id: checkoutId,
       status: "pending",
@@ -274,7 +303,7 @@ Deno.serve(async (req) => {
     if (insertOrderError?.code === "23505") {
       const { data: existingOrder, error: existingOrderError } = await supabase
         .from("orders")
-        .select("id, status, total, items, payer, mercadopago_preference_requested_until")
+        .select("id, status, total, items, payer, mercadopago_preference_requested_until, mercadopago_preference_id")
         .eq("id", checkoutId)
         .single();
       if (
@@ -296,11 +325,50 @@ Deno.serve(async (req) => {
         throw new Error("Este intento de checkout ya fue utilizado");
       }
       requestedUntil = storedUntil;
+      hasPreference = Boolean(existingOrder.mercadopago_preference_id);
     } else if (insertOrderError) {
       console.error("Unable to persist pending storefront order", insertOrderError);
       throw new Error("No se pudo iniciar la orden");
     }
 
+    // Reserva atómica: el último ítem queda para quien llegó primero. Dura 60 min (nunca más que la preferencia).
+    const storefrontLocationId = requireEnvironment("ERP_STOREFRONT_LOCATION_ID");
+    assertUuid(storefrontLocationId, "Depósito de la tienda");
+    const reservationResult = await supabase.schema("erp").rpc("reserve_web_checkout_stock", {
+      p_org: organizationId,
+      p_order: checkoutId,
+      p_location: storefrontLocationId,
+      p_items: buildReservationItems(validatedItems),
+      p_expires_at: reservationExpiry(Date.now(), requestedUntil),
+    });
+    if (reservationResult.error) {
+      console.error("Stock reservation failed", reservationResult.error);
+      throw new Error("No se pudo reservar el stock. Intentá nuevamente o contactá al local.");
+    }
+    const reservation = parseReservationOutcome(reservationResult.data);
+    if (!reservation.reserved) {
+      // Cierra el intento sin preferencia ni pago; el cliente recibe un checkout_id nuevo al reintentar.
+      const { data: closed, error: closeError } = await supabase.from("orders").update({
+        status: "cancelled", updated_at: new Date().toISOString(),
+      }).eq("id", checkoutId).eq("status", "pending").is("payment_id", null).is("mercadopago_preference_id", null)
+        .select("id").maybeSingle();
+      if (closeError) console.error("Could not close checkout without stock", closeError);
+      const title = shortageTitle(
+        reservation,
+        (productsResult.data ?? []) as ProductRecord[],
+        (variantsResult.data ?? []) as VariantRecord[],
+      );
+      return jsonResponse(req, {
+        error: stockConflictMessage(title, reservation.available),
+        code: "stock_unavailable",
+        attempt_closed: !closeError && Boolean(closed),
+      }, 409);
+    }
+
+    if (!hasPreference) {
+      releaseOrderId = checkoutId;
+      releaseOrganizationId = organizationId;
+    }
     const validOrigin = resolveStorefrontOrigin(req, body.origin);
     const preference = {
       ...preferenceValidity(requestedUntil),
@@ -347,11 +415,18 @@ Deno.serve(async (req) => {
           .select("id").maybeSingle();
         if (cancelError) console.error("Could not close rejected checkout", cancelError);
         if (!cancelError && cancelled) {
+          // El trigger de public.orders ya libera la reserva; se repite acá para no depender de él.
+          const { error: releaseError } = await supabase.schema("erp").rpc("release_web_checkout_reservation", {
+            p_org: organizationId, p_order: checkoutId,
+          });
+          if (releaseError) console.error("Could not release checkout reservation", releaseError);
           return jsonResponse(req, { error: "Mercado Pago no pudo iniciar el pago", attempt_closed: true }, 400);
         }
       }
       throw new Error("Mercado Pago no pudo iniciar el pago");
     }
+    // La preferencia ya existe en Mercado Pago y puede cobrarse: desde acá la reserva no se devuelve.
+    releaseOrderId = null;
     const mpData = await parseJsonResponse(mpResponse);
     if (typeof mpData.id !== "string" || !mpData.id.trim()) {
       throw new Error("Mercado Pago no devolvió el identificador de la preferencia");
@@ -381,6 +456,17 @@ Deno.serve(async (req) => {
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : "Error desconocido";
     console.error("create-mercadopago-preference failed", message);
+    if (supabaseClient && releaseOrderId && releaseOrganizationId) {
+      // Mejor esfuerzo: nunca tapa el error original.
+      try {
+        const { error: releaseError } = await supabaseClient.schema("erp").rpc("release_web_checkout_reservation", {
+          p_org: releaseOrganizationId, p_order: releaseOrderId,
+        });
+        if (releaseError) console.error("Could not release checkout reservation", releaseError);
+      } catch (releaseFailure) {
+        console.error("Could not release checkout reservation", releaseFailure);
+      }
+    }
     return jsonResponse(req, { error: message }, 400);
   }
 });

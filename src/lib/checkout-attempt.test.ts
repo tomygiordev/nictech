@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { nextCheckoutAttemptId } from "./checkout-attempt";
+import { nextCheckoutAttemptId, stockUnavailableMessage } from "./checkout-attempt";
 
 describe("identidad del intento de checkout", () => {
   it("renueva el checkout_id cuando el servidor confirma el cierre", () => {
@@ -15,4 +15,16 @@ describe("identidad del intento de checkout", () => {
       expect(createId).not.toHaveBeenCalled();
     },
   );
+});
+
+describe("aviso de stock agotado por otro cliente", () => {
+  it("devuelve el mensaje del servidor solo para el código stock_unavailable", () => {
+    const error = "Otro cliente acaba de comprar la última unidad de Teléfono";
+    expect(stockUnavailableMessage({ code: "stock_unavailable", error })).toBe(error);
+    expect(stockUnavailableMessage({ error })).toBeNull();
+    expect(stockUnavailableMessage({ code: "otro", error })).toBeNull();
+    expect(stockUnavailableMessage({ code: "stock_unavailable", error: "" })).toBeNull();
+    expect(stockUnavailableMessage({ code: "stock_unavailable", error: "x".repeat(301) })).toBeNull();
+    expect(stockUnavailableMessage(null)).toBeNull();
+  });
 });

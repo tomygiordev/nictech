@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyArchivedPayment, getResetPaymentReplay, mapPaymentStatus, normalizeOrderItems } from "./domain";
+import { classifyArchivedPayment, getResetPaymentReplay, mapPaymentStatus, normalizeOrderItems, shouldReleaseReservation } from "./domain";
 
 describe("Mercado Pago webhook domain", () => {
   it("distingue devoluciones posteriores de un aprobado archivado", () => {
@@ -50,5 +50,12 @@ describe("Mercado Pago webhook domain", () => {
     expect(() => normalizeOrderItems([item, item])).toThrow("duplicadas");
     expect(mapPaymentStatus("charged_back")).toBe("refunded");
     expect(mapPaymentStatus("in_process")).toBe("pending");
+  });
+});
+
+describe("liberación de reservas de stock", () => {
+  it.each([["rejected", false], ["cancelled", true], ["approved", false], ["pending", false], ["in_process", false],
+    ["refunded", false], ["charged_back", false]])("pago %s libera la reserva: %s", (providerStatus, released) => {
+    expect(shouldReleaseReservation(mapPaymentStatus(providerStatus))).toBe(released);
   });
 });

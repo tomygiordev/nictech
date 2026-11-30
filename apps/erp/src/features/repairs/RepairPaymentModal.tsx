@@ -4,9 +4,10 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { Banknote } from "lucide-react";
 import { Field, FormError } from "../../components/erp/FormFeedback";
 import { Modal } from "../../components/erp/WorkspaceUi";
-import { formatDateTime } from "../../lib/formatters";
+import { formatCurrency, formatDateTime } from "../../lib/formatters";
 import { toUserMessage } from "../../lib/errors";
 import { listOpenCashSessions } from "../cash/api";
+import { calculateInstallmentSurcharge, listPaymentPlans, type PaymentMethodPlans } from "../payments/installmentPlans";
 import {
   listRepairExchangeSnapshots,
   listRepairPaymentMethods,
@@ -34,6 +35,7 @@ type PaymentOptions = {
   methods: RepairPaymentMethod[];
   snapshots: RepairExchangeSnapshot[];
   sessions: Array<{ id: string }>;
+  plans: PaymentMethodPlans[];
 };
 
 export function RepairPaymentModal({ isOpen, orderId, branchId, ...props }: Props) {
@@ -54,21 +56,31 @@ function RepairPaymentForm({
   const [options, setOptions] = useState<PaymentOptions | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const schema = useMemo(
-    () => createRepairPaymentSchema(options?.methods ?? [], options?.snapshots ?? [], options?.sessions ?? []),
+    () => createRepairPaymentSchema(
+      options?.methods ?? [], options?.snapshots ?? [], options?.sessions ?? [], options?.plans ?? [],
+    ),
     [options],
   );
   const {
-    register, watch, resetField, handleSubmit, setError, formState: { errors, isSubmitting },
+    register, watch, resetField, setValue, handleSubmit, setError, formState: { errors, isSubmitting },
   } = useForm<RepairPaymentInput, unknown, RepairPaymentValues>({
     resolver: zodResolver(schema),
-    defaultValues: { paymentMethodId: "", amount: "", currency: "", exchangeSnapshotId: "", cashSessionId: "", reason: defaultReason },
+    defaultValues: { paymentMethodId: "", amount: "", currency: "", exchangeSnapshotId: "", cashSessionId: "", installmentCount: "1", reason: defaultReason },
   });
 
   useEffect(() => {
     let active = true;
-    void Promise.all([listRepairPaymentMethods(), listRepairExchangeSnapshots(), listOpenCashSessions()])
-      .then(([methods, snapshots, sessions]) => {
-        if (active) setOptions({ methods, snapshots, sessions: sessions.filter((session) => session.branch_id === branchId) });
+    void Promise.all([
+      listRepairPaymentMethods(),
+      listRepairExchangeSnapshots(),
+      listOpenCashSessions(),
+      // Sin permiso para leer los planes el cobro sigue siendo posible, solo sin cuotas.
+      listPaymentPlans().catch((): PaymentMethodPlans[] => []),
+    ])
+      .then(([methods, snapshots, sessions, plans]) => {
+        if (active) {
+          setOptions({ methods, snapshots, sessions: sessions.filter((session) => session.branch_id === branchId), plans });
+        }
       })
       .catch((error: unknown) => {
         if (active) setLoadError(toUserMessage(error, "No se pudo preparar el cobro. Cerrá el formulario y volvé a abrirlo."));
@@ -79,6 +91,17 @@ function RepairPaymentForm({
   const currency = watch("currency");
   const paymentMethodId = watch("paymentMethodId");
   const requiresCashSession = options?.methods.some((method) => method.id === paymentMethodId && method.requires_cash_session);
+  const amountInput = watch("amount");
+  const installmentInput = watch("installmentCount");
+  const activePlans = options?.plans.find((method) => method.id === paymentMethodId)?.installment_plans
+    .filter((plan) => plan.is_active) ?? [];
+  const selectedPlan = activePlans.find((plan) => String(plan.installment_count) === installmentInput) ?? null;
+  const baseAmount = Number(amountInput);
+  const hasBaseAmount = String(amountInput).trim() !== "" && Number.isFinite(baseAmount) && baseAmount > 0;
+  const surcharge = selectedPlan && hasBaseAmount
+    ? calculateInstallmentSurcharge(baseAmount, selectedPlan.surcharge_percent)
+    : 0;
+  const totalToCharge = Math.round((baseAmount + surcharge) * 100) / 100;
   const currencies = Array.from(new Set(options?.snapshots.map((snapshot) => snapshot.quote_currency)));
   const snapshots = options?.snapshots.filter((snapshot) => snapshot.quote_currency === currency) ?? [];
 
@@ -97,6 +120,7 @@ function RepairPaymentForm({
         exchangeSnapshotId: values.exchangeSnapshotId,
         operationKey: paymentOperationKey,
         reason: values.reason,
+        installmentCount: values.installmentCount,
       });
       operationKeys.delete(orderId);
     } catch (error) {
@@ -138,7 +162,16 @@ function RepairPaymentForm({
               {(a11y) => (
                 <select
                   {...a11y}
-                  {...register("paymentMethodId", { onChange: () => resetField("cashSessionId") })}
+                  {...register("paymentMethodId", {
+                    onChange: (event: { target: { value: string } }) => {
+                      resetField("cashSessionId");
+                      const plans = options.plans
+                        .find((method) => method.id === event.target.value)?.installment_plans
+                        .filter((plan) => plan.is_active) ?? [];
+                      const initial = plans.find((plan) => plan.installment_count === 1) ?? plans[0];
+                      setValue("installmentCount", String(initial?.installment_count ?? 1));
+                    },
+                  })}
                   className="erp-form-input"
                   required
                 >
@@ -198,6 +231,28 @@ function RepairPaymentForm({
                 />
               )}
             </Field>
+            {activePlans.length > 0 && (
+              <Field
+                label="Cuotas"
+                error={errors.installmentCount?.message}
+                hint={
+                  selectedPlan && hasBaseAmount
+                    ? `Recargo: ${formatCurrency(surcharge, currency || "ARS")} · Total a cobrar: ${formatCurrency(totalToCharge, currency || "ARS")}`
+                    : "El recargo se suma al importe y lo calcula el servidor según el plan."
+                }
+              >
+                {(a11y) => (
+                  <select {...a11y} {...register("installmentCount")} className="erp-form-input">
+                    {activePlans.map((plan) => (
+                      <option key={plan.id} value={plan.installment_count}>
+                        {plan.installment_count} {plan.installment_count === 1 ? "cuota" : "cuotas"}
+                        {plan.surcharge_percent ? ` (+${plan.surcharge_percent}%)` : ""}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </Field>
+            )}
             {requiresCashSession && (
               <Field
                 label="Caja abierta"

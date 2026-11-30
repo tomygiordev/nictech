@@ -3,6 +3,7 @@ import { Package } from "lucide-react";
 import { Controller, useFieldArray, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Field, FormError } from "../../components/erp/FormFeedback";
+import { SearchableMultiSelect } from "../../components/erp/SearchableMultiSelect";
 import { ConfirmDialog, Modal } from "../../components/erp/WorkspaceUi";
 import { CatalogTypesManagement } from "./CatalogTypesManagement";
 import { loadCatalogTypes, type CatalogType } from "./catalogTypesApi";
@@ -193,9 +194,17 @@ export const CatalogSheetModal: React.FC<Props> = ({
   const [newColor, setNewColor] = useState("");
   const [sharedStockCost, setSharedStockCost] = useState("");
   const editedStockCosts = useRef(new Set<string>());
+  // El formulario se reinicia solo al abrir o cambiar de producto (por id): si la
+  // lista se recarga y llega un objeto nuevo del mismo producto, no se pierde lo editado.
+  const productRef = useRef(product);
+  productRef.current = product;
+  const loadedUpdatedAt = useRef<string | null>(product?.updated_at ?? null);
+  const productId = product?.id ?? null;
   useEffect(() => {
     if (!isOpen) return;
     let alive = true;
+    const product = productRef.current;
+    loadedUpdatedAt.current = product?.updated_at ?? null;
     reset(
       product
         ? {
@@ -359,7 +368,7 @@ export const CatalogSheetModal: React.FC<Props> = ({
     return () => {
       alive = false;
     };
-  }, [isOpen, product, reset, setValue]);
+  }, [isOpen, productId, reset, setValue]);
   useEffect(() => {
     if (!isOpen || product || nameEdited) return;
     setValue(
@@ -584,7 +593,7 @@ export const CatalogSheetModal: React.FC<Props> = ({
       }
       const { error: saveError } = await supabase.rpc(
         "save_catalog_product_sheet",
-        { payload, p_expected_updated_at: product?.updated_at ?? null },
+        { payload, p_expected_updated_at: loadedUpdatedAt.current },
       );
       if (saveError) throw saveError;
       onSuccess(
@@ -854,7 +863,7 @@ export const CatalogSheetModal: React.FC<Props> = ({
               )}
             </Field>
           </div>
-          <button type="button" className="btn-secondary" onClick={() => setManageTypes(true)}>+ Nuevo tipo</button>
+          <button type="button" className="btn-secondary" onClick={() => setManageTypes(true)}>Gestionar tipos, categorías, marcas y modelos</button>
           {selectedType?.product_type_attributes.filter((attr) => attr.is_active)
             .sort((a, b) => a.position - b.position).map((attr) => <Field key={attr.key} label={attr.label} required={attr.required}>
               {(a11y) => <Controller control={form.control} name={`attributeValues.${attr.key}`} render={({ field }) => {
@@ -891,24 +900,20 @@ export const CatalogSheetModal: React.FC<Props> = ({
               }
             >
               {(a11y) => (
-                <select
+                <SearchableMultiSelect
                   {...a11y}
-                  className="erp-form-select"
-                  multiple
-                  size={Math.min(4, Math.max(2, models.length))}
-                  disabled={!models.length}
+                  options={models.map((m) => ({
+                    value: m.id,
+                    label: `${brands.find((b) => b.id === m.brand_id)?.name ?? ""} ${m.name}`.trim(),
+                  }))}
                   value={compatible}
-                  onChange={(e) => {
-                    setCompatible(Array.from(e.target.selectedOptions, (option) => option.value));
+                  disabled={!models.length}
+                  placeholder="Buscar modelo o marca"
+                  onChange={(next) => {
+                    setCompatible(next);
                     setCompatibleDirty(true);
                   }}
-                >
-                  {models.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {brands.find((b) => b.id === m.brand_id)?.name} {m.name}
-                    </option>
-                  ))}
-                </select>
+                />
               )}
             </Field>
           )}

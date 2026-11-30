@@ -287,7 +287,35 @@ describe("ficha guiada", () => {
     expect(within(select).getAllByRole("option").map((option) => option.textContent)).toEqual([
       "Elegí una ubicación…", "Depósito", "Mostrador",
     ]);
-    expect(screen.getByLabelText("Sirve para")).toHaveClass("erp-form-select");
+    expect(screen.getByLabelText("Sirve para")).toHaveAttribute("role", "combobox");
+  });
+  it("ofrece un botón claro para gestionar tipos, categorías, marcas y modelos", async () => {
+    renderSheet();
+    await screen.findByRole("option", { name: "Negro" });
+    expect(screen.getByRole("button", { name: "Gestionar tipos, categorías, marcas y modelos" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "+ Nuevo tipo" })).not.toBeInTheDocument();
+  });
+  it("elige modelos compatibles con búsqueda y chips", async () => {
+    const model = { id: "50000000-0000-4000-8000-000000000005", brand_id: brand.id, code: "M1", name: "Galaxy A15" };
+    const other = { id: "50000000-0000-4000-8000-000000000015", brand_id: brand.id, code: "M2", name: "Moto G24" };
+    render(<CatalogSheetModal isOpen onClose={vi.fn()} onSuccess={vi.fn()} product={null} categories={[category]} brands={[brand]} models={[model, other]} locations={[location]} />);
+    await screen.findByRole("option", { name: "Negro" });
+    const input = screen.getByLabelText("Sirve para");
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "galaxy" } });
+    expect(within(screen.getByRole("listbox")).getAllByRole("option")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("option", { name: "Genérico Galaxy A15" }));
+    expect(screen.getByRole("button", { name: "Quitar Genérico Galaxy A15" })).toBeInTheDocument();
+  });
+  it("no pierde lo editado si la lista entrega otro objeto del mismo producto", async () => {
+    const view = (item: DbCatalogProduct) => (
+      <CatalogSheetModal isOpen onClose={vi.fn()} onSuccess={vi.fn()} product={item} categories={[category]} brands={[brand]} models={[]} locations={[location]} />
+    );
+    const { rerender } = render(view(product));
+    await screen.findByRole("option", { name: "Negro" });
+    fireEvent.change(screen.getByLabelText("Nombre (obligatorio)"), { target: { value: "Cable editado" } });
+    rerender(view({ ...product, internal_name: "Cable recargado", updated_at: "2026-02-02T00:00:00+00:00" }));
+    await waitFor(() => expect(screen.getByLabelText("Nombre (obligatorio)")).toHaveValue("Cable editado"));
   });
   it("crea el producto con el RPC de ficha sin publicar", async () => {
     renderSheet();

@@ -362,6 +362,9 @@ describe("RepairsWorkspace", () => {
         reversal_of_payment_id: null,
         reason: "Seña inicial",
         occurred_at: "2026-10-01T14:00:00Z",
+        installment_count: 1,
+        surcharge_percent: 0,
+        surcharge_amount: 0,
       },
     ]);
     renderWorkspace();

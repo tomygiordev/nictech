@@ -350,6 +350,9 @@ export interface RepairPaymentRecord {
   reversal_of_payment_id: string | null;
   reason: string;
   occurred_at: string;
+  installment_count: number;
+  surcharge_percent: number;
+  surcharge_amount: number;
 }
 
 export interface RepairPaymentMethod {
@@ -705,7 +708,7 @@ export const listRepairPayments = async (repairOrderId: string): Promise<RepairP
   const { data, error } = await client()
     .from("payments")
     .select(
-      "id,repair_order_id,payment_method_id,cash_session_id,currency_code,amount,amount_base,reversal_of_payment_id,reason,occurred_at",
+      "id,repair_order_id,payment_method_id,cash_session_id,currency_code,amount,amount_base,reversal_of_payment_id,reason,occurred_at,installment_count,surcharge_percent,surcharge_amount",
     )
     .eq("repair_order_id", repairOrderId)
     .order("occurred_at", { ascending: true });
@@ -721,6 +724,9 @@ export const listRepairPayments = async (repairOrderId: string): Promise<RepairP
     reversal_of_payment_id: row.reversal_of_payment_id,
     reason: row.reason,
     occurred_at: row.occurred_at,
+    installment_count: row.installment_count,
+    surcharge_percent: row.surcharge_percent,
+    surcharge_amount: row.surcharge_amount,
   }));
 };
 
@@ -764,6 +770,8 @@ export const recordRepairPayment = async (input: {
   operationKey: string;
   reason: string;
   providerReference?: string;
+  /** Cuotas con tarjeta; el servidor valida el plan activo y fija el recargo. */
+  installmentCount?: number;
 }): Promise<string> => {
   const { data, error } = await client().rpc("record_repair_payment", {
     target_repair_order_id: input.repairOrderId,
@@ -775,6 +783,7 @@ export const recordRepairPayment = async (input: {
     operation_key: input.operationKey,
     operation_reason: input.reason.trim(),
     provider_reference: input.providerReference?.trim() || undefined,
+    p_installment_count: input.installmentCount ?? 1,
   });
   if (error) throw error;
   if (typeof data !== "string") throw new Error("Respuesta inválida al registrar el cobro.");

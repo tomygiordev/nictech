@@ -53,6 +53,28 @@ export type CatalogMediaRow = {
   storage_path: string; sort_order: number; is_primary: boolean; alt_text: string | null;
   is_active: boolean; created_at: string; updated_at: string; created_by: string | null; updated_by: string | null;
 };
+export type CatalogPriceGridRow = {
+  product_id: string;
+  internal_code: string;
+  name: string;
+  type_id: string | null;
+  type_name: string | null;
+  category_id: string | null;
+  category_name: string | null;
+  brand_id: string | null;
+  brand_name: string | null;
+  price: number;
+  cost: number | null;
+  tax_rate_percent: number;
+  web_status: "draft" | "published" | "paused" | null;
+  web_price?: number | null;
+  variants: Array<{ id: string; code: string; name: string; price: number; web_price?: number | null }>;
+};
+export type CatalogPriceGridResult = {
+  total: number;
+  can_view_cost: boolean;
+  rows: CatalogPriceGridRow[];
+};
 export type CatalogColorRow = {
   id: string; organization_id: string; name: string; hex: string | null; is_active: boolean;
   created_at: string; updated_at: string; created_by: string | null; updated_by: string | null;
@@ -734,6 +756,29 @@ export type ErpDatabase = Omit<Database, "erp"> & {
           p_percent?: number | null;
         };
         Returns: number;
+      };
+      list_catalog_price_grid: {
+        Args: {
+          p_search?: string | null;
+          p_type_id?: string | null;
+          p_category_id?: string | null;
+          p_brand_id?: string | null;
+          p_limit?: number;
+          p_offset?: number;
+        };
+        Returns: CatalogPriceGridResult;
+      };
+      apply_catalog_price_changes: {
+        Args: {
+          p_changes: Array<{
+            product_id: string;
+            variant_id?: string | null;
+            new_price: number;
+            expected_price?: number | null;
+          }>;
+          p_reason?: string | null;
+        };
+        Returns: { updated: number; unchanged: number };
       };
       set_web_stock_display_default: {
         Args: {

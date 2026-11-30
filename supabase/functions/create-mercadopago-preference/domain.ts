@@ -183,6 +183,15 @@ export function preferenceRequestedUntil(now: number): string {
   return new Date(now + PREFERENCE_WINDOW_MS).toISOString();
 }
 
+/** La reserva de stock retiene lo justo para pagar; la preferencia (24 h) puede seguir pagable después. */
+export const RESERVATION_WINDOW_MS = 60 * 60 * 1000;
+
+export function reservationExpiry(now: number, requestedUntil: string): string {
+  const until = Date.parse(requestedUntil);
+  const windowEnd = now + RESERVATION_WINDOW_MS;
+  return new Date(Number.isFinite(until) ? Math.min(windowEnd, until) : windowEnd).toISOString();
+}
+
 export function preferenceValidity(requestedUntil: string) {
   const until = new Date(requestedUntil);
   return {
@@ -200,4 +209,64 @@ export function confirmedPreferenceExpiry(response: Record<string, unknown>, req
   const offlineExpiry = typeof response.date_of_expiration === "string" ? Date.parse(response.date_of_expiration) : expiry;
   if (!Number.isFinite(offlineExpiry)) return null;
   return new Date(Math.max(Date.parse(requestedUntil), expiry, offlineExpiry)).toISOString();
+}
+
+export interface ReservationItem {
+  product_id: string;
+  variant_id: string | null;
+  quantity: number;
+}
+
+export interface StockShortage {
+  product_id: string;
+  variant_id: string | null;
+  requested: number;
+  available: number;
+}
+
+export type ReservationOutcome = { reserved: true } | ({ reserved: false } & StockShortage);
+
+export function buildReservationItems(items: ValidatedCheckoutItem[]): ReservationItem[] {
+  return items.map(({ product_id, variant_id, quantity }) => ({ product_id, variant_id, quantity }));
+}
+
+/** Lee la línea sin stock que devuelve la base. Devuelve null si no hay faltante o la forma no es la esperada. */
+export function parseStockShortage(value: unknown): StockShortage | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  const variantId = record.variant_id ?? null;
+  if (typeof record.product_id !== "string" || (variantId !== null && typeof variantId !== "string")) return null;
+  const requested = Number(record.requested);
+  const available = Number(record.available);
+  if (!Number.isFinite(requested) || !Number.isFinite(available)) return null;
+  return { product_id: record.product_id, variant_id: variantId, requested, available };
+}
+
+/** Interpreta el resultado de reserve_web_checkout_stock; cualquier otra forma es un error del servidor. */
+export function parseReservationOutcome(value: unknown): ReservationOutcome {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("La reserva de stock devolvió una respuesta inválida");
+  }
+  const record = value as Record<string, unknown>;
+  if (record.reserved === true) return { reserved: true };
+  const shortage = record.reserved === false ? parseStockShortage(record) : null;
+  if (!shortage) throw new Error("La reserva de stock devolvió una respuesta inválida");
+  return { reserved: false, ...shortage };
+}
+
+export function shortageTitle(
+  shortage: StockShortage,
+  products: ProductRecord[],
+  variants: VariantRecord[],
+): string {
+  const product = products.find((candidate) => candidate.id === shortage.product_id);
+  const variant = shortage.variant_id ? variants.find((candidate) => candidate.id === shortage.variant_id) : undefined;
+  if (!product) return "uno de los productos";
+  return variant ? `${product.name} - ${variant.color}` : product.name;
+}
+
+export function stockConflictMessage(title: string, available: number): string {
+  if (available <= 0) return `Otro cliente acaba de comprar la última unidad de ${title}`;
+  if (available === 1) return `Solo queda 1 unidad de ${title}. Otro cliente acaba de reservar el resto`;
+  return `Solo quedan ${available} unidades de ${title}. Otro cliente acaba de reservar el resto`;
 }

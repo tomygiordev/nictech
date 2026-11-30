@@ -1,6 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- email templates consume provider payloads defensively. */
 import { createClient } from "./client.ts";
-import { classifyArchivedPayment, getResetPaymentReplay, isUuid, mapPaymentStatus, normalizeOrderItems } from "./domain.ts";
+import {
+  classifyArchivedPayment, getResetPaymentReplay, isUuid, mapPaymentStatus, normalizeOrderItems, shouldReleaseReservation,
+} from "./domain.ts";
 import { verifyMercadoPagoSignature } from "./signature.ts";
 
 // ── Webhook signature verification ────────────────────────────────────────────
@@ -450,6 +452,13 @@ async function processPayment(
         .eq("id", storefrontOrderId)
         .neq("status", "cancelled");
       if (updateError) throw updateError;
+    }
+    if (shouldReleaseReservation(status)) {
+      // Idempotente: si falla, la notificación se reintenta sin riesgo de duplicar nada.
+      const { error: releaseError } = await supabase.schema("erp").rpc("release_web_checkout_reservation", {
+        p_org: organizationId, p_order: storefrontOrderId,
+      });
+      if (releaseError) throw new Error("No se pudo liberar la reserva de stock");
     }
     return jsonResponse(req, { success: true, status }, 200);
   }

@@ -8,7 +8,7 @@ const org = "10000000-0000-0000-0000-000000000001";
 const order = "11111111-1111-4111-8111-111111111111";
 const product = "22222222-2222-4222-8222-222222222222";
 
-async function notify(orderStatus: string, paymentStatus: string, paused = false) {
+async function notify(orderStatus: string, paymentStatus: string, paused = false, failingRpc?: string) {
   let handler: ((request: Request) => Promise<Response>) | undefined;
   const env: Record<string, string> = {
     SUPABASE_URL: "http://localhost:54321",
@@ -32,14 +32,15 @@ async function notify(orderStatus: string, paymentStatus: string, paused = false
   }));
   vi.stubGlobal("fetch", fetchMock);
   mock.verify.mockResolvedValue(true);
-  const update = vi.fn();
+  const update = vi.fn(() => query);
   const rpc = vi.fn(async (name: string) => ({
     data: name === "process_mercadopago_payment" ? { requires_manual_reconciliation: true }
       : name === "record_cancelled_storefront_payment",
-    error: null,
+    error: name === failingRpc ? { message: "falla simulada" } : null,
   }));
   const query = {
     eq: () => query,
+    neq: () => query,
     select: () => query,
     update,
     single: async () => ({
@@ -89,5 +90,33 @@ describe("pagos de pedidos cancelados", () => {
     expect(await response.json()).toMatchObject({ requires_manual_reconciliation: true });
     expect(rpc.mock.calls.map(([name]) => name)).toContain("process_mercadopago_payment");
     expect(fetchMock).toHaveBeenCalledOnce();
+  });
+  it("libera la reserva solo cuando el pago se cancela (cierra el pedido)", async () => {
+    const { response, rpc, update } = await notify("pending", "cancelled");
+    expect(response.status).toBe(200);
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({ status: "cancelled" }));
+    expect(rpc).toHaveBeenCalledWith("release_web_checkout_reservation", { p_org: org, p_order: order });
+  });
+
+  it("conserva la reserva ante un pago rechazado: la preferencia sigue pagable para reintentar con otra tarjeta", async () => {
+    const { response, rpc, update } = await notify("pending", "rejected");
+    expect(response.status).toBe(200);
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({ status: "rejected" }));
+    expect(rpc.mock.calls.map(([name]) => name)).not.toContain("release_web_checkout_reservation");
+  });
+
+  it("no libera la reserva con un pago pendiente ni en el aprobado, que la consume la base al asentar la venta", async () => {
+    const pending = await notify("pending", "pending");
+    expect(pending.rpc.mock.calls.map(([name]) => name)).not.toContain("release_web_checkout_reservation");
+    vi.resetModules();
+    const approved = await notify("pending", "approved");
+    const names = approved.rpc.mock.calls.map(([name]) => name);
+    expect(names).toContain("process_mercadopago_payment");
+    expect(names).not.toContain("release_web_checkout_reservation");
+  });
+
+  it("reintenta la notificación si no pudo liberar la reserva", async () => {
+    const failing = await notify("pending", "cancelled", false, "release_web_checkout_reservation");
+    expect(failing.response.status).toBe(500);
   });
 });

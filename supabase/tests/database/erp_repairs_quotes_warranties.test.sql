@@ -39,7 +39,7 @@ select has_function('erp','create_repair_quote_version',array['uuid','text','uui
 select is(has_function_privilege('authenticated','erp.create_repair_quote_version_unchecked(uuid,text,uuid,jsonb,text,text)','EXECUTE'),false,'Authenticated actors cannot bypass service-line quote validation');
 select has_function('erp','reserve_repair_parts',array['uuid','timestamp with time zone','jsonb','text','text'],'Repair reservation wrapper exists');
 select has_function('erp','consume_repair_parts',array['uuid','uuid','text','text'],'Repair consumption wrapper exists');
-select has_function('erp','record_repair_payment',array['uuid','uuid','uuid','numeric','text','uuid','text','text','text'],'Repair payment command exists');
+select has_function('erp','record_repair_payment',array['uuid','uuid','uuid','numeric','text','uuid','text','text','text','integer'],'Repair payment command exists');
 select has_function('public','get_repair_tracking',array['text'],'Safe public tracking wrapper exists');
 select has_function('public','respond_repair_quote',array['text','text','text'],'Public quote response wrapper exists');
 select has_function('public','register_repair_private_media',array['text','integer','text','text','bigint','text'],'Public metadata registration wrapper exists');
@@ -67,7 +67,7 @@ select is(has_table_privilege('service_role','erp.repair_private_media','SELECT'
 select is(has_function_privilege('anon','public.get_repair_tracking(text)','EXECUTE'),true,'Anon can invoke minimal tracking');
 select is(has_function_privilege('anon','public.respond_repair_quote(text,text,text)','EXECUTE'),true,'Anon can invoke token quote response');
 select is(has_function_privilege('anon','erp.get_repair_credentials(uuid)','EXECUTE'),false,'Anon cannot read credentials');
-select is(has_function_privilege('service_role','erp.record_repair_payment(uuid,uuid,uuid,numeric,text,uuid,text,text,text)','EXECUTE'),false,'Service role cannot invoke repair payment command');
+select is(has_function_privilege('service_role','erp.record_repair_payment(uuid,uuid,uuid,numeric,text,uuid,text,text,text,integer)','EXECUTE'),false,'Service role cannot invoke repair payment command');
 select is(has_function_privilege('authenticated','erp.claim_repair_command(text,uuid,uuid,text,jsonb)','EXECUTE'),false,'Command ledger core is private');
 select is(has_function_privilege('authenticated','erp.provision_repair_credential_key(uuid,bytea,text)','EXECUTE'),false,'Authenticated actors cannot provision credential keys');
 select is(has_function_privilege('service_role','erp.provision_repair_credential_key(uuid,bytea,text)','EXECUTE'),true,'Service role can provision credential keys only through checked command');

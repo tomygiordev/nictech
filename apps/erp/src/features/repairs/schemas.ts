@@ -166,6 +166,18 @@ export const paymentSchema = z.object({
   currency: z.string().trim().length(3, "Elegí la moneda del cobro."),
   exchangeSnapshotId: z.string().uuid("Elegí una cotización registrada."),
   cashSessionId: z.string(),
+  installmentCount: z
+    .string()
+    .trim()
+    .default("1")
+    .transform(Number)
+    .pipe(
+      z
+        .number({ invalid_type_error: "Elegí la cantidad de cuotas." })
+        .int("Elegí la cantidad de cuotas.")
+        .min(1, "Elegí la cantidad de cuotas.")
+        .max(60, "Elegí la cantidad de cuotas."),
+    ),
   reason: z
     .string()
     .trim()
@@ -177,9 +189,23 @@ export const createRepairPaymentSchema = (
   methods: ReadonlyArray<{ id: string; requires_cash_session: boolean }>,
   snapshots: ReadonlyArray<{ id: string; quote_currency: string }>,
   sessions: ReadonlyArray<{ id: string }>,
+  installmentPlans: ReadonlyArray<{
+    id: string;
+    installment_plans: ReadonlyArray<{ installment_count: number; is_active: boolean }>;
+  }> = [],
 ) =>
   paymentSchema.superRefine((values, context) => {
     const method = methods.find((candidate) => candidate.id === values.paymentMethodId);
+    const hasPlan = installmentPlans
+      .find((candidate) => candidate.id === values.paymentMethodId)
+      ?.installment_plans.some((plan) => plan.is_active && plan.installment_count === values.installmentCount);
+    if (values.installmentCount > 1 && !hasPlan) {
+      context.addIssue({
+        code: "custom",
+        path: ["installmentCount"],
+        message: "Elegí un plan de cuotas disponible para el medio de pago.",
+      });
+    }
     if (method?.requires_cash_session && !sessions.some((session) => session.id === values.cashSessionId)) {
       context.addIssue({
         code: "custom",

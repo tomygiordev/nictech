@@ -118,7 +118,7 @@ export function RepairTimeline({ orderId, states, notes, payments, parts }: Prop
         id: `payment-${item.id}`,
         kind: "payment",
         date: item.occurred_at,
-        text: `${formatCurrency(item.amount, item.currency_code)}. ${item.reason}`,
+        text: `${formatCurrency(item.amount, item.currency_code)}${item.installment_count > 1 ? ` · ${item.installment_count} cuotas · recargo ${formatCurrency(item.surcharge_amount, item.currency_code)}` : ""}. ${item.reason}`,
       }),
     ),
     ...parts.map(

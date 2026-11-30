@@ -63,13 +63,21 @@ describe("privacidad del stock público", () => {
   it("las vistas solo exponen cantidades en exact y mantienen equipos serializados como consulta", () => {
     const migrations = join(process.cwd(), "supabase", "migrations");
     const sql = readFileSync(join(migrations, "20261128170300_erp_web_and_roles_hardening.sql"), "utf8");
+    // 170400 redefine las vistas para descontar reservas activas; la definición vigente es la última.
+    const reservations = readFileSync(join(migrations, "20261128170400_erp_web_checkout_reservations.sql"), "utf8");
     const [product, variant] = ["product", "variant"].map((kind) =>
-      sql.split(`create or replace view public.storefront_${kind}_display`)[1]?.split(";")[0] ?? "",
+      reservations.split(`create or replace view public.storefront_${kind}_display`)[1]?.split(";")[0] ?? "",
     );
     for (const view of [product, variant]) {
       expect(view).toMatch(/case when \w+\.stock_display_mode = 'exact' then stock.units end as display_stock/);
       expect(view).toContain("l.is_active and l.contributes_to_web_stock");
+      expect(view).toContain("sum(b.quantity_on_hand - b.quantity_reserved)");
+      expect(view).toContain("from erp.web_checkout_reservations r");
+      expect(view).toContain("r.status = 'active' and r.expires_at > now()");
+      expect(view).toContain("rl.is_active and rl.contributes_to_web_stock");
     }
+    expect(reservations).toContain("grant select on public.storefront_product_display, public.storefront_variant_display to anon, authenticated, service_role;");
+    expect(reservations).toMatch(/revoke all on public\.storefront_product_display, public\.storefront_variant_display from public, anon, authenticated;/);
     expect(product).toContain("p.inventory_tracking = 'quantity' as is_purchasable");
     expect(variant).toContain("d.is_purchasable");
     const publication = readFileSync(join(migrations, "20261128170100_erp_web_publication.sql"), "utf8");

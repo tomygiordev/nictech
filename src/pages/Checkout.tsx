@@ -11,7 +11,7 @@ import { useCart, type AuthoritativeCartPrice } from '@/contexts/CartContext';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
 import { checkoutPayerSchema } from '@/lib/checkout-payer';
-import { nextCheckoutAttemptId } from '@/lib/checkout-attempt';
+import { nextCheckoutAttemptId, stockUnavailableMessage } from '@/lib/checkout-attempt';
 
 type PaymentMethod = 'mercadopago' | 'card';
 type DeliveryMethod = 'pickup_urdinarrain' | 'shipping';
@@ -264,6 +264,8 @@ const Checkout = () => {
           if (body && typeof body === 'object' && 'error' in body && typeof body.error === 'string' && safeMessages.has(body.error)) {
             errorMessage = body.error;
           }
+          const stockMessage = stockUnavailableMessage(body);
+          if (stockMessage) errorMessage = stockMessage;
         } catch (parseError) {
           console.error('Error parsing error context:', parseError);
         }
