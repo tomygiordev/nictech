@@ -414,8 +414,8 @@ export function InventoryCounts({
                         <td>
                           <strong>{item.products?.internal_name}</strong>
                           <span
-                            className="type-badge blue catalog-code"
-                            style={{ marginLeft: 8, fontFamily: "monospace", fontSize: "11px" }}
+                            className="type-badge blue catalog-code inventory-count-code"
+                            title={item.products?.internal_code ?? undefined}
                           >
                             {item.products?.internal_code}
                           </span>
