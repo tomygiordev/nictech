@@ -829,7 +829,7 @@ export const StockWorkspace: React.FC<StockWorkspaceProps> = ({
                               </span>
                             </td>
                             <td>
-                              <span className="type-badge blue catalog-code" style={{ fontFamily: "monospace", fontSize: "11px" }}>
+                              <span className="type-badge blue catalog-code" title={row.products?.internal_code ?? undefined} style={{ fontFamily: "monospace", fontSize: "11px", display: "inline-block", maxWidth: "14ch", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", verticalAlign: "middle" }}>
                                 {row.products?.internal_code || "—"}
                               </span>
                               {barcode && (

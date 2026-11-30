@@ -102,3 +102,15 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.inventory-count-code {
+  display: inline-block;
+  max-width: 14ch;
+  margin-left: 8px;
+  overflow: hidden;
+  font-family: monospace;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+  white-space: nowrap;
+}
