@@ -44,6 +44,8 @@ export interface CatalogWorkspaceProps {
   activeModuleId?: "catalog" | "pricing";
   onSelectModule?: (id: ErpModuleId) => void;
   onRegisterPurchase?: () => void;
+  initialCreateOpen?: boolean;
+  onCreateHandled?: () => void;
 }
 
 const PAGE_SIZE = 25;
@@ -68,6 +70,8 @@ export const CatalogWorkspace: React.FC<CatalogWorkspaceProps> = ({
   activeModuleId = "catalog",
   onSelectModule,
   onRegisterPurchase,
+  initialCreateOpen = false,
+  onCreateHandled,
 }) => {
   const { hasPermission } = useErpAuth();
   const canManage = hasPermission("catalog.manage");
@@ -131,6 +135,11 @@ export const CatalogWorkspace: React.FC<CatalogWorkspaceProps> = ({
   // Modals & Feedback
   const [isTypesOpen, setIsTypesOpen] = useState(false);
   const [isCreateOpen, setIsCreateOpen] = useState<boolean>(false);
+  useEffect(() => {
+    if (!initialCreateOpen || !canManage) return;
+    setIsCreateOpen(true);
+    onCreateHandled?.();
+  }, [initialCreateOpen, canManage, onCreateHandled]);
   const [editingProduct, setEditingProduct] = useState<DbCatalogProduct | null>(null);
   const [stockIntakeTarget, setStockIntakeTarget] = useState<{
     product: DbCatalogProduct;

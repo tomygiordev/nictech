@@ -309,6 +309,20 @@ describe("PcBuildsWorkspace", () => {
     expect(screen.queryByText(/PC Builds/i)).not.toBeInTheDocument();
   });
 
+  it("agrupa Socket y Potencia en un bloque de Compatibilidad dentro de la fila del componente", async () => {
+    renderWorkspace();
+    await waitFor(() => expect(screen.getByText("PC Oficina Pro")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: /Nuevo armado/i }));
+
+    const dialog = within(screen.getByRole("dialog", { name: "Nuevo armado de PC" }));
+    const compat = within(dialog.getByRole("group", { name: "Compatibilidad del componente 1" }));
+    expect(compat.getByLabelText("Socket")).toBeInTheDocument();
+    expect(compat.getByLabelText("Potencia de fuente recomendada (W)")).toBeInTheDocument();
+
+    fireEvent.change(dialog.getByLabelText(/Slot/i), { target: { value: "storage" } });
+    expect(dialog.queryByRole("group", { name: "Compatibilidad del componente 1" })).not.toBeInTheDocument();
+  });
+
   it("nuevo armado vacío no llama a la API, asocia labels y muestra errores dentro del diálogo", async () => {
     mock.formOptions.branches = [
       { id: BRANCH_1, code: "SUC1", name: "Casa Central" },

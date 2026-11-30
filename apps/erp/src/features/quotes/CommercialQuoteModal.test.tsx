@@ -80,4 +80,29 @@ describe("Presupuesto comercial", () => {
     expect(onClose).toHaveBeenCalledOnce();
     confirmSpy.mockRestore();
   });
+
+  it("muestra estado vacío, tabla de líneas con subtotal y total destacado", async () => {
+    const user = userEvent.setup();
+    render(<CommercialQuoteModal onClose={vi.fn()} onCreated={vi.fn()} />);
+    const dialog = within(await screen.findByRole("dialog", { name: "Nuevo presupuesto comercial" }));
+    expect(dialog.getByRole("region", { name: "Cliente y vigencia" })).toBeInTheDocument();
+    const lines = dialog.getByRole("region", { name: "Líneas" });
+    expect(within(lines).getByText("Todavía no hay líneas")).toBeInTheDocument();
+    expect(within(lines).queryByRole("table")).not.toBeInTheDocument();
+    expect(dialog.getByLabelText("Total del presupuesto")).toHaveTextContent(/ARS\s*0,00/);
+
+    await user.type(dialog.getByLabelText("Buscar en catálogo"), "CAB");
+    await user.click(dialog.getByRole("button", { name: "Agregar Cable (CAB)" }));
+    const table = within(lines).getByRole("table");
+    for (const header of ["Concepto", "Cantidad", "Precio", "Subtotal"]) {
+      expect(within(table).getByRole("columnheader", { name: header })).toBeInTheDocument();
+    }
+    await user.clear(dialog.getByLabelText(/^Cantidad 1/));
+    await user.type(dialog.getByLabelText(/^Cantidad 1/), "3");
+    expect(within(table).getAllByText(/ARS\s*300,00/)).toHaveLength(1);
+    expect(dialog.getByLabelText("Total del presupuesto")).toHaveTextContent(/ARS\s*300,00/);
+
+    await user.click(dialog.getByRole("button", { name: "Quitar ítem 1" }));
+    expect(within(lines).getByText("Todavía no hay líneas")).toBeInTheDocument();
+  });
 });

@@ -68,22 +68,38 @@ export function SaleDeliveries({ saleId, reference, customer, canDeliver = true 
     } catch (err) { setError(toUserMessage(err, "No se pudo registrar la entrega.")); }
     finally { setSaving(false); }
   };
-  return <section>
-    <h3>Entregas</h3>
-    {error && !open && <p role="alert">{error}</p>}
-    {!status && !error && <p>Cargando entregas…</p>}
+  return <section className="sale-detail__section">
+    <h3 className="sale-detail__title">Entregas</h3>
+    {error && !open && <p role="alert" className="sale-detail__empty">{error}</p>}
+    {!status && !error && <p className="sale-detail__empty">Cargando entregas…</p>}
     {status && <>
-      <ul>{status.lines.map((line) => <li key={line.sale_line_id}>{line.description} · Vendido {line.sold} ·
-        Entregado {line.delivered} · Pendiente {line.pending}</li>)}</ul>
-      <button type="button" className="btn-secondary" disabled={!canDeliver || !status.lines.some((line) => line.pending > 0)}
-        onClick={() => { setError(""); setOpen(true); }}>Registrar entrega parcial</button>
-      {status.deliveries.map((delivery) => {
-        const formattedDate = formatDateTime(delivery.delivered_at);
-        return <div key={delivery.id}><span>{formattedDate}</span>{" "}
-          <button type="button" className="btn-secondary" onClick={() => printDeliveryReceipt({
-            reference, customer, date: formattedDate, notes: delivery.notes, lines: delivery.lines,
-          })}>Imprimir recibo de entrega</button></div>;
-      })}
+      <div className="sale-detail__table flow-table-wrapper">
+        <table className="flow-table">
+          <thead><tr>
+            <th>Producto</th><th className="num">Vendido</th><th className="num">Entregado</th><th className="num">Pendiente</th>
+          </tr></thead>
+          <tbody>{status.lines.map((line) => <tr key={line.sale_line_id}>
+            <td>{line.description}</td>
+            <td className="num">{line.sold}</td>
+            <td className="num"><span className={`flow-status-pill ${line.delivered > 0 ? "completed" : "neutral"}`}>{line.delivered}</span></td>
+            <td className="num"><span className={`flow-status-pill ${line.pending > 0 ? "pending" : "completed"}`}>{line.pending}</span></td>
+          </tr>)}</tbody>
+        </table>
+      </div>
+      <div className="sale-detail__actions">
+        <button type="button" className="btn-secondary" disabled={!canDeliver || !status.lines.some((line) => line.pending > 0)}
+          onClick={() => { setError(""); setOpen(true); }}>Registrar entrega parcial</button>
+      </div>
+      {status.deliveries.length > 0 && <ul className="sale-detail__payments">
+        {status.deliveries.map((delivery) => {
+          const formattedDate = formatDateTime(delivery.delivered_at);
+          return <li key={delivery.id} className="sale-detail__payment">
+            <span className="sale-detail__grow">{formattedDate}</span>
+            <button type="button" className="btn-secondary" onClick={() => printDeliveryReceipt({
+              reference, customer, date: formattedDate, notes: delivery.notes, lines: delivery.lines,
+            })}>Imprimir recibo de entrega</button></li>;
+        })}
+      </ul>}
       <Modal isOpen={open} onClose={() => { if (!saving) setOpen(false); }} title="Registrar entrega parcial" maxWidth="520px">
         <form onSubmit={(event) => { event.preventDefault(); void submit(); }}>
           {status.lines.filter((line) => line.pending > 0).map((line) => <label key={line.sale_line_id}>

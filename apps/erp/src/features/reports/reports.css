@@ -1,0 +1,121 @@
+/* Informes: solo composición; los componentes base (flow-card, kpi, tabla, pills) vienen de styles.css. */
+.reports-workspace .reports-layout {
+  align-items: start;
+}
+
+.reports-nav {
+  gap: 2px;
+}
+
+.reports-nav__group {
+  margin: 10px 12px 4px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-light);
+}
+
+.reports-nav__group:first-child {
+  margin-top: 4px;
+}
+
+.reports-content {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
+.reports-filter-grid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 14px 16px;
+}
+
+.reports-filter-grid .erp-form-group {
+  display: grid;
+  gap: 6px;
+  min-width: 150px;
+}
+
+.reports-shortcuts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.reports-filter-error {
+  margin: 12px 0 0;
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--rose-text, var(--rose-accent));
+}
+
+.reports-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 16px;
+}
+
+.reports-kpi-grid .flow-kpi-card {
+  padding: 16px 18px;
+  min-width: 0;
+}
+
+.reports-chart-tooltip {
+  background: #fff;
+  border: 1px solid var(--border-line);
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 13px;
+}
+
+.reports-chart-note {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.reports-notes {
+  display: grid;
+  gap: 4px;
+}
+
+.reports-table .total-row td {
+  font-weight: 700;
+  background: var(--surface-subtle);
+  border-top: 2px solid var(--border-line);
+  border-bottom: 0;
+}
+
+.reports-table .total-row td:first-child {
+  color: var(--brand-primary);
+}
+
+.reports-table .reports-whatsapp {
+  color: var(--brand-primary);
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.reports-table .reports-whatsapp:hover {
+  text-decoration: underline;
+}
+
+.reports-table-meta {
+  white-space: nowrap;
+}
+
+@media (max-width: 1100px) {
+  .reports-kpi-grid {
+    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+    gap: 12px;
+  }
+
+  .reports-filter-grid .erp-form-group {
+    min-width: 130px;
+  }
+}

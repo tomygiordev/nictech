@@ -70,10 +70,23 @@ describe("asistente de configuración", () => {
     expect(await screen.findByDisplayValue("ARS")).toBeInTheDocument();
     const panels = ["Sucursales", "Planes de pago", "Formulario de módulos", "Asignación de roles", "Importar CSV"];
     for (const [index, panel] of panels.entries()) {
-      fireEvent.click(screen.getByRole("button", { name: "Continuar" }));
-      expect(await screen.findByText(panel)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Guardar y continuar" }));
+      if (panel === "Importar CSV") expect(await screen.findByRole("heading", { name: panel })).toBeInTheDocument();
+      else expect(await screen.findByText(panel)).toBeInTheDocument();
       expect(guardarAjuste).toHaveBeenLastCalledWith("setup.progress", { step: index + 1, completed: false });
     }
+  });
+
+  it("muestra el stepper de seis pasos y permite volver a un paso hecho", async () => {
+    startAt(2);
+    renderWizard();
+    const stepper = await screen.findByRole("list", { name: "Pasos de la configuración inicial" });
+    expect(within(stepper).getAllByRole("listitem")).toHaveLength(6);
+    expect(within(stepper).getByRole("button", { name: "Paso 3: Métodos de pago" })).toHaveAttribute("aria-current", "step");
+    expect(within(stepper).getByRole("button", { name: "Paso 4: Módulos" })).toBeDisabled();
+    fireEvent.click(within(stepper).getByRole("button", { name: "Paso 1: Datos del local (hecho)" }));
+    await waitFor(() => expect(guardarAjuste).toHaveBeenCalledWith("setup.progress", { step: 0, completed: false }));
+    expect(await screen.findByText("Paso 1 de 6: Datos del local")).toBeInTheDocument();
   });
 
   it("no avanza si se editan los datos del local antes de guardarlos", async () => {
@@ -81,13 +94,13 @@ describe("asistente de configuración", () => {
     renderWizard();
     const name = await screen.findByLabelText(/Nombre comercial/i);
     fireEvent.change(name, { target: { value: "Local renovado" } });
-    fireEvent.click(screen.getByRole("button", { name: "Continuar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Guardar y continuar" }));
     expect(await screen.findByText(/Hay cambios sin guardar/)).toBeInTheDocument();
     expect(guardarAjuste).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Guardar datos del local" }));
     expect(await screen.findByText("Datos del local guardados.")).toBeInTheDocument();
     expect(updateOrganizationProfile).toHaveBeenCalledWith("org", expect.objectContaining({ display_name: "Local renovado" }));
-    fireEvent.click(screen.getByRole("button", { name: "Continuar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Guardar y continuar" }));
     expect(await screen.findByText("Paso 2 de 6: Sucursal")).toBeInTheDocument();
   });
 
@@ -129,7 +142,7 @@ describe("asistente de configuración", () => {
     fireEvent.change(screen.getByLabelText("Nombre del medio"), { target: { value: "Billetera" } });
     fireEvent.change(screen.getByLabelText("Código del medio"), { target: { value: "billetera" } });
     fireEvent.change(screen.getByLabelText("Tipo de cobro"), { target: { value: "wallet" } });
-    fireEvent.click(screen.getByRole("button", { name: "Continuar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Guardar y continuar" }));
     expect(await screen.findByText(/Hay cambios sin guardar/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Guardar medio de pago" }));
     expect(await screen.findByText("Medio de pago creado.")).toBeInTheDocument();

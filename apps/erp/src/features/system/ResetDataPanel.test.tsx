@@ -54,7 +54,9 @@ const fill = async (options: { checked?: boolean; phrase?: string; password?: st
   fireEvent.change(phraseInput, { target: { value: options.phrase ?? phrase } });
   fireEvent.change(screen.getByLabelText("Motivo del borrado"), { target: { value: "Migración" } });
   fireEvent.change(screen.getByLabelText("Reingresá tu contraseña"), { target: { value: options.password ?? "clave" } });
-  fireEvent.click(screen.getByRole("button", { name: "Confirmar borrado" }));
+  const confirm = screen.getByRole("button", { name: "Confirmar borrado" });
+  if (!(confirm as HTMLButtonElement).disabled) fireEvent.click(confirm);
+  return confirm as HTMLButtonElement;
 };
 
 describe("borrado protegido", () => {
@@ -133,26 +135,42 @@ describe("borrado protegido", () => {
     expect(mock.reset).not.toHaveBeenCalled();
   });
 
+  it("mantiene el botón rojo deshabilitado hasta completar los cuatro pasos y copia la frase", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    renderPanel();
+    const confirm = await screen.findByRole("button", { name: "Confirmar borrado" });
+    expect(confirm).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: /Entiendo/ }));
+    fireEvent.change(screen.getByLabelText("Frase exacta"), { target: { value: phrase } });
+    fireEvent.change(screen.getByLabelText("Motivo del borrado"), { target: { value: "Migración" } });
+    await waitFor(() => expect(confirm).toBeDisabled());
+    fireEvent.change(screen.getByLabelText("Reingresá tu contraseña"), { target: { value: "clave" } });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Copiar frase" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(phrase));
+  });
+
   it("no verifica ni borra sin la casilla marcada", async () => {
     renderPanel();
-    await fill({ checked: false });
-    expect(await screen.findByText("Marcá la casilla para confirmar.")).toBeInTheDocument();
+    const confirm = await fill({ checked: false });
+    expect(confirm).toBeDisabled();
     expect(mock.signIn).not.toHaveBeenCalled();
     expect(mock.reset).not.toHaveBeenCalled();
   });
 
   it("rechaza una frase no exacta, incluso por un espacio", async () => {
     renderPanel();
-    await fill({ phrase: `${phrase} ` });
-    expect(await screen.findByText("Escribí la frase tal como aparece, incluidos los espacios.")).toBeInTheDocument();
+    const confirm = await fill({ phrase: `${phrase} ` });
+    expect(confirm).toBeDisabled();
     expect(mock.signIn).not.toHaveBeenCalled();
     expect(mock.reset).not.toHaveBeenCalled();
   });
 
   it("no verifica ni borra sin contraseña", async () => {
     renderPanel();
-    await fill({ password: "" });
-    expect(await screen.findByText("Reingresá tu contraseña.")).toBeInTheDocument();
+    const confirm = await fill({ password: "" });
+    expect(confirm).toBeDisabled();
     expect(mock.signIn).not.toHaveBeenCalled();
     expect(mock.reset).not.toHaveBeenCalled();
   });
@@ -230,7 +248,8 @@ describe("borrado protegido", () => {
     });
     renderPanel();
     const start = await screen.findByRole("button", { name: "Cancelar pedido pendiente" });
-    expect(screen.getByText("pedido-historico")).toBeInTheDocument();
+    expect(screen.getByText("pedido-h")).toHaveAttribute("title", "pedido-historico");
+    expect(screen.getByRole("columnheader", { name: "Fecha" })).toBeInTheDocument();
     fireEvent.click(start);
     expect(screen.getByRole("alert")).toHaveTextContent(
       "Verificá en Mercado Pago que no se haya pagado: si se paga después, va a conciliación manual",
@@ -239,7 +258,7 @@ describe("borrado protegido", () => {
     fireEvent.click(screen.getByRole("button", { name: "Confirmar cancelación" }));
     expect(await screen.findByText("Pedido pendiente cancelado.")).toBeInTheDocument();
     expect(mock.cancelOrder).toHaveBeenCalledExactlyOnceWith({ p_order: "pedido-historico", p_confirmed: true });
-    expect(screen.queryByText("pedido-historico")).not.toBeInTheDocument();
+    expect(screen.queryByText("pedido-h")).not.toBeInTheDocument();
     expect(mock.reset).not.toHaveBeenCalled();
   });
 

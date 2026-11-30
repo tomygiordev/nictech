@@ -10,6 +10,9 @@ import {
   RefreshCw,
   Search,
   Package,
+  Boxes,
+  Lock,
+  PackageX,
 } from "lucide-react";
 import {
   WorkspaceHeader,
@@ -17,6 +20,7 @@ import {
   StatePanel,
   Modal,
   FeedbackAlert,
+  KpiCard,
 } from "../../components/erp/WorkspaceUi";
 import { FormError } from "../../components/erp/FormFeedback";
 import { useErpAuth } from "../../auth/ErpAuthContext";
@@ -537,11 +541,29 @@ export const StockWorkspace: React.FC<StockWorkspaceProps> = ({
     );
   }, [locations, stockBalances, transferSourceRowId]);
 
+  const stockKpis = useMemo(() => {
+    let withStock = 0;
+    let units = 0;
+    let reserved = 0;
+    let outOfStock = 0;
+    for (const balance of stockBalances) {
+      const onHand = Number(balance.quantity_on_hand);
+      const held = Number(balance.quantity_reserved);
+      units += onHand;
+      reserved += held;
+      if (onHand > 0) withStock += 1;
+      if (onHand - held <= 0) outOfStock += 1;
+    }
+    return { withStock, units, reserved, outOfStock };
+  }, [stockBalances]);
+
   const isLabelsMode = activeModuleId === "labels";
+  const tableShowsError =
+    Boolean(error) && !isLabelsMode && stockSubTab === "locations" && stockBalances.length === 0;
   if (activeModuleId === "stock-counts") {
     return (
       <div className="flow-dashboard">
-        {error && (
+        {error && hasLoadedCounts && (
           <FeedbackAlert
             type="error"
             message={error}
@@ -562,9 +584,21 @@ export const StockWorkspace: React.FC<StockWorkspaceProps> = ({
         )}
         {loading && !hasLoadedCounts ? (
           <StatePanel type="loading" message="Cargando inventario…" />
+        ) : error && !hasLoadedCounts ? (
+          <StatePanel
+            type="error"
+            title="No se pudo cargar el inventario"
+            message={error}
+            action={
+              <button type="button" className="pag-btn" onClick={() => void fetchStockData()}>
+                Reintentar
+              </button>
+            }
+          />
         ) : (
           <InventoryCounts
             rows={stockBalances}
+            history={recentDocs}
             catalogItems={countCatalogItems}
             locations={locations}
             canAdjust={canAdjustStock}
@@ -601,16 +635,40 @@ export const StockWorkspace: React.FC<StockWorkspaceProps> = ({
         />
       )}
 
-      <label className="filter-check">
-        <input
-          type="checkbox"
-          checked={showInactive}
-          onChange={(event) => setShowInactive(event.target.checked)}
-        />{" "}
-        Ver inactivos
-      </label>
+      {!isLabelsMode && (
+        <div className="kpi-grid">
+          <KpiCard
+            icon={Package}
+            iconVariant="green"
+            label="Variantes con stock"
+            value={stockKpis.withStock}
+            sublabel={`De ${stockBalances.length} registradas`}
+          />
+          <KpiCard
+            icon={Boxes}
+            iconVariant="navy"
+            label="Unidades en mano"
+            value={stockKpis.units}
+            sublabel="Suma de todas las ubicaciones"
+          />
+          <KpiCard
+            icon={Lock}
+            iconVariant="amber"
+            label="Unidades reservadas"
+            value={stockKpis.reserved}
+            sublabel="Comprometidas en pedidos y reparaciones"
+          />
+          <KpiCard
+            icon={PackageX}
+            iconVariant="rose"
+            label="Sin stock"
+            value={stockKpis.outOfStock}
+            sublabel="Variantes sin unidades disponibles"
+          />
+        </div>
+      )}
 
-      {error && (
+      {error && !tableShowsError && (
         <FeedbackAlert
           type="error"
           message={error}
@@ -686,6 +744,15 @@ export const StockWorkspace: React.FC<StockWorkspaceProps> = ({
                     />
                   </div>
 
+                  <label className="filter-check">
+                    <input
+                      type="checkbox"
+                      checked={showInactive}
+                      onChange={(event) => setShowInactive(event.target.checked)}
+                    />
+                    Ver inactivos
+                  </label>
+
                   <button
                     type="button"
                     className="btn-primary"
@@ -726,6 +793,21 @@ export const StockWorkspace: React.FC<StockWorkspaceProps> = ({
                       <tr>
                         <td colSpan={hasRowActions ? 8 : 7} style={{ padding: 0 }}>
                           <StatePanel type="loading" message="Cargando existencias…" />
+                        </td>
+                      </tr>
+                    ) : error && stockBalances.length === 0 ? (
+                      <tr>
+                        <td colSpan={hasRowActions ? 8 : 7} style={{ padding: 0 }}>
+                          <StatePanel
+                            type="error"
+                            title="No se pudieron cargar las existencias"
+                            message={error}
+                            action={
+                              <button type="button" className="pag-btn" onClick={() => void fetchStockData()}>
+                                Reintentar
+                              </button>
+                            }
+                          />
                         </td>
                       </tr>
                     ) : filteredBalances.length === 0 ? (

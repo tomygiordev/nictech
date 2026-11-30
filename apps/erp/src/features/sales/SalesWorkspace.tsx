@@ -1,11 +1,13 @@
-import { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
 import { z } from "zod";
+import { ChevronLeft, ChevronRight, Globe, Receipt, Search, Store, TrendingUp, Wallet, Wrench } from "lucide-react";
 import { ErpAuthContext } from "../../auth/ErpAuthContext";
-import { Modal, StatePanel, WorkspaceHeader } from "../../components/erp/WorkspaceUi";
+import { KpiCard, Modal, StatePanel, WorkspaceHeader } from "../../components/erp/WorkspaceUi";
 import { toUserMessage } from "../../lib/errors";
 import { formatCurrency, formatDateTime } from "../../lib/formatters";
 import { supabase } from "../../lib/supabase";
 import { SaleDeliveries } from "./SaleDeliveries";
+import "./sales.css";
 
 const rowSchema = z.object({
   record_type: z.enum(["sale", "repair"]),
@@ -24,6 +26,9 @@ const listSchema = z.object({
   total_count: z.number(),
 });
 const detailSchema = z.object({
+  occurred_at: z.string().optional(),
+  branch_name: z.string().nullable().optional(),
+  total_amount: z.number().optional(),
   status_label: z.string().optional(),
   payment_state: z.string().optional(),
   customer: z.object({ display_name: z.string() }),
@@ -52,6 +57,14 @@ type Row = z.infer<typeof rowSchema>;
 type Detail = z.infer<typeof detailSchema>;
 type Origin = "" | "mostrador" | "web" | "reparacion";
 
+const PAGE_SIZE = 20;
+const ORIGIN_PILLS: Array<{ id: Origin; label: string }> = [
+  { id: "", label: "Todos" },
+  { id: "mostrador", label: "Mostrador" },
+  { id: "web", label: "Web" },
+  { id: "reparacion", label: "Reparación" },
+];
+
 const ORIGIN_LABELS: Record<string, string> = {
   mostrador: "Mostrador",
   web: "Web",
@@ -76,6 +89,28 @@ function getRowStatus(row: Row): { label: string; className: string } {
     return { label: "Impaga", className: "flow-status-pill pending" };
   }
   return { label: "Confirmada", className: "flow-status-pill confirmed" };
+}
+
+function OriginIcon({ origin }: { origin: string }) {
+  if (origin === "web") return <Globe size={14} aria-hidden />;
+  if (origin === "reparacion") return <Wrench size={14} aria-hidden />;
+  return <Store size={14} aria-hidden />;
+}
+
+/** Resumen de la página cargada: la RPC no devuelve totales del período. */
+function summarizeRows(rows: Row[]) {
+  const valid = rows.filter((row) => row.status_label !== "cancelled");
+  const ars = valid.filter((row) => row.currency_code === "ARS");
+  const revenue = ars.reduce((sum, row) => sum + row.total_amount, 0);
+  return {
+    revenue,
+    otherCurrency: valid.length - ars.length,
+    cancelled: rows.length - valid.length,
+    average: ars.length > 0 ? revenue / ars.length : 0,
+    web: valid.filter((row) => row.origin === "web").length,
+    counter: valid.filter((row) => row.origin === "mostrador").length,
+    repair: valid.filter((row) => row.origin === "reparacion").length,
+  };
 }
 
 export function SalesWorkspace() {
@@ -124,7 +159,7 @@ export function SalesWorkspace() {
         p_search: debouncedSearch.trim() || null,
         p_payment_method_id: method || null,
         p_page: page,
-        p_page_size: 20,
+        p_page_size: PAGE_SIZE,
       });
       if (!active) return;
       if (result.error) {
@@ -174,6 +209,8 @@ export function SalesWorkspace() {
     setter(value);
     setPage(1);
   };
+  const summary = useMemo(() => summarizeRows(rows), [rows]);
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const detailStatus = detail?.status_label ?? selected?.status_label;
   const currencyCode = selected?.currency_code ?? "ARS";
 
@@ -185,73 +222,102 @@ export function SalesWorkspace() {
         badge={`${total} resultados`}
         badgeTone="neutral"
       />
-      <div className="flow-card" style={{ padding: "16px" }}>
-        <div className="erp-form-row">
-          <label className="erp-field-label">
-            Desde
-            <input
-              type="date"
-              className="erp-form-input"
-              value={from}
-              onChange={(e) => change(setFrom, e.target.value)}
-            />
-          </label>
-          <label className="erp-field-label">
-            Hasta
-            <input
-              type="date"
-              className="erp-form-input"
-              value={to}
-              onChange={(e) => change(setTo, e.target.value)}
-            />
-          </label>
-          <label className="erp-field-label">
-            Origen
-            <select
-              className="erp-form-input"
-              value={origin}
-              onChange={(e) => change(setOrigin, e.target.value as Origin)}
-            >
-              <option value="">Todos</option>
-              <option value="mostrador">Mostrador</option>
-              <option value="web">Web</option>
-              <option value="reparacion">Reparación</option>
-            </select>
-          </label>
-          <label className="erp-field-label">
-            Método de pago
-            <select
-              className="erp-form-input"
-              value={method}
-              onChange={(e) => change(setMethod, e.target.value)}
-            >
-              <option value="">Todos</option>
-              {methods.map((item) => (
-                <option key={item.id} value={item.id}>{item.name}</option>
-              ))}
-            </select>
-          </label>
-          <label className="erp-field-label">
-            Búsqueda
-            <input
-              type="text"
-              className="erp-form-input"
-              placeholder="Comprobante, cliente o sucursal"
-              value={search}
-              onChange={(e) => change(setSearch, e.target.value)}
-            />
-          </label>
+      {!loading && !error && (
+        <div className="kpi-grid" aria-label="Resumen de ventas">
+          <KpiCard
+            icon={Wallet}
+            iconVariant="green"
+            label="Facturación"
+            value={formatCurrency(summary.revenue, "ARS")}
+            sublabel={`En esta página${summary.otherCurrency > 0 ? ` · sin ${summary.otherCurrency} en otra moneda` : ""}${summary.cancelled > 0 ? ` · sin ${summary.cancelled} anuladas` : ""}`}
+          />
+          <KpiCard
+            icon={Receipt}
+            iconVariant="navy"
+            label="Ventas del período"
+            value={total}
+            sublabel={`${rows.length} en esta página`}
+          />
+          <KpiCard
+            icon={TrendingUp}
+            iconVariant="purple"
+            label="Ticket promedio"
+            value={formatCurrency(summary.average, "ARS")}
+            sublabel="En esta página, en ARS"
+          />
+          <KpiCard
+            icon={Globe}
+            iconVariant="amber"
+            label="Web vs mostrador"
+            value={`${summary.web} / ${summary.counter}`}
+            sublabel={`Reparaciones: ${summary.repair} · en esta página`}
+          />
         </div>
-      </div>
+      )}
+
+      <section className="flow-card" aria-labelledby="sales-filters-title">
+        <div className="flow-card__header">
+          <div>
+            <h2 id="sales-filters-title" className="flow-card__title">Filtros</h2>
+            <p className="flow-card__subtitle">Acotá el período, el origen y el medio de pago de las ventas.</p>
+          </div>
+        </div>
+        <div className="sales-filters">
+          <div className="sales-filters__top">
+            <div className="web-filter-pills" role="group" aria-label="Origen">
+              {ORIGIN_PILLS.map((pill) => (
+                <button
+                  key={pill.id || "all"}
+                  type="button"
+                  aria-pressed={origin === pill.id}
+                  className={`btn-pill ${origin === pill.id ? "btn-pill--active" : ""}`}
+                  onClick={() => change(setOrigin, pill.id)}
+                >
+                  {pill.label}
+                </button>
+              ))}
+            </div>
+            <div className="flow-search-pill web-search-box">
+              <Search size={15} aria-hidden />
+              <input
+                type="search"
+                aria-label="Búsqueda"
+                placeholder="Comprobante, cliente o sucursal"
+                value={search}
+                onChange={(e) => change(setSearch, e.target.value)}
+              />
+            </div>
+          </div>
+          <div className="sales-filters__grid">
+            <label className="erp-form-group">
+              Desde
+              <input type="date" className="erp-form-input" value={from} onChange={(e) => change(setFrom, e.target.value)} />
+            </label>
+            <label className="erp-form-group">
+              Hasta
+              <input type="date" className="erp-form-input" value={to} onChange={(e) => change(setTo, e.target.value)} />
+            </label>
+            <label className="erp-form-group">
+              Método de pago
+              <select className="erp-form-input" value={method} onChange={(e) => change(setMethod, e.target.value)}>
+                <option value="">Todos</option>
+                {methods.map((item) => (
+                  <option key={item.id} value={item.id}>{item.name}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+        </div>
+      </section>
 
       {loading ? (
         <StatePanel type="loading" message="Cargando ventas…" />
       ) : error ? (
         <StatePanel type="error" message={error} />
       ) : rows.length === 0 ? (
-        <StatePanel type="empty" message="No hay ventas para los filtros seleccionados." />
+        <StatePanel type="empty" title="Sin ventas" message="No hay ventas para los filtros seleccionados." />
       ) : (
-        <div className="flow-card">
+        <section className="flow-card" aria-label="Listado de ventas">
           <div className="flow-table-wrapper">
             <table className="flow-table">
               <thead>
@@ -272,8 +338,13 @@ export function SalesWorkspace() {
                   return (
                     <tr key={`${row.record_type}-${row.record_id}`}>
                       <td className="nowrap">{formatDateTime(row.occurred_at)}</td>
-                      <td>{formatOriginLabel(row.origin)}</td>
-                      <td>{row.reference_code}</td>
+                      <td>
+                        <span className="sales-origin-cell">
+                          <OriginIcon origin={row.origin} />
+                          {formatOriginLabel(row.origin)}
+                        </span>
+                      </td>
+                      <td><span className="sales-ref">{row.reference_code}</span></td>
                       <td>{row.customer_name}</td>
                       <td><span className={status.className}>{status.label}</span></td>
                       <td className="num">
@@ -295,23 +366,21 @@ export function SalesWorkspace() {
               </tbody>
             </table>
           </div>
-        </div>
+          <div className="sales-footer">
+            <span>
+              Mostrando {rows.length} de {total} resultados (Página {page} de {totalPages})
+            </span>
+            <div className="sales-footer__nav">
+              <button type="button" className="pag-btn" disabled={page === 1} onClick={() => setPage(page - 1)}>
+                <ChevronLeft size={14} /> Anterior
+              </button>
+              <button type="button" className="pag-btn" disabled={page >= totalPages} onClick={() => setPage(page + 1)}>
+                Siguiente <ChevronRight size={14} />
+              </button>
+            </div>
+          </div>
+        </section>
       )}
-
-      <div style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
-        <button type="button" className="btn-secondary" disabled={page === 1} onClick={() => setPage(page - 1)}>
-          Anterior
-        </button>
-        <span>Página {page} · {total} resultados</span>
-        <button
-          type="button"
-          className="btn-secondary"
-          disabled={page * 20 >= total}
-          onClick={() => setPage(page + 1)}
-        >
-          Siguiente
-        </button>
-      </div>
 
       <Modal isOpen={!!selected} onClose={() => setSelected(null)} title="Detalle de venta" maxWidth="640px">
         {detailError ? (
@@ -319,32 +388,80 @@ export function SalesWorkspace() {
         ) : !detail ? (
           <StatePanel type="loading" message="Cargando detalle…" />
         ) : (
-          <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-            {detailStatus === "cancelled" && (
-              <div><span className="flow-status-pill cancelled">Venta anulada</span></div>
+          <div className="sale-detail">
+            <header className="sale-detail__header">
+              <div>
+                <span className="sale-detail__eyebrow">Comprobante</span>
+                <strong className="sale-detail__number">{detail.document?.document_number ?? "Sin comprobante"}</strong>
+                <span className="sale-detail__date">{formatDateTime(detail.occurred_at ?? selected?.occurred_at ?? "")}</span>
+              </div>
+              {selected && (
+                <span className={getRowStatus({ ...selected, status_label: detailStatus ?? selected.status_label, payment_state: detail.payment_state ?? selected.payment_state }).className}>
+                  {detailStatus === "cancelled" ? "Venta anulada" : getRowStatus({ ...selected, status_label: detailStatus ?? selected.status_label, payment_state: detail.payment_state ?? selected.payment_state }).label}
+                </span>
+              )}
+            </header>
+
+            <dl className="sale-detail__summary sale-detail__summary--4">
+              <div className="sale-detail__stat">
+                <dt>Cliente</dt>
+                <dd>{detail.customer.display_name}</dd>
+              </div>
+              <div className="sale-detail__stat">
+                <dt>Origen</dt>
+                <dd>{selected ? formatOriginLabel(selected.origin) : "—"}</dd>
+              </div>
+              <div className="sale-detail__stat">
+                <dt>Sucursal</dt>
+                <dd>{detail.branch_name ?? "—"}</dd>
+              </div>
+              <div className="sale-detail__stat sale-detail__stat--total">
+                <dt>Total</dt>
+                <dd>{formatCurrency(detail.total_amount ?? selected?.total_amount ?? 0, currencyCode)}</dd>
+              </div>
+            </dl>
+
+            <section className="sale-detail__section">
+              <h3 className="sale-detail__title">Ítems comerciales</h3>
+              {detail.items.length === 0 ? (
+                <p className="sale-detail__empty">Sin ítems registrados.</p>
+              ) : (
+                <div className="sale-detail__table flow-table-wrapper">
+                  <table className="flow-table">
+                    <thead>
+                      <tr><th>Producto</th><th className="num">Cant.</th><th className="num">Precio unit.</th><th className="num">Subtotal</th></tr>
+                    </thead>
+                    <tbody>
+                      {detail.items.map((item, index) => (
+                        <tr key={index}>
+                          <td>{item.description}</td>
+                          <td className="num">{item.quantity}</td>
+                          <td className="num">{formatCurrency(item.quantity > 0 ? item.line_total / item.quantity : item.line_total, currencyCode)}</td>
+                          <td className="num"><span className="amount-val">{formatCurrency(item.line_total, currencyCode)}</span></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+
+            {detail.operational_items.length > 0 && (
+              <section className="sale-detail__section">
+                <h3 className="sale-detail__title">Trabajos y repuestos operativos</h3>
+                <div className="sale-detail__table flow-table-wrapper">
+                  <table className="flow-table">
+                    <thead><tr><th>Descripción</th><th className="num">Cant.</th></tr></thead>
+                    <tbody>
+                      {detail.operational_items.map((item, index) => (
+                        <tr key={index}><td>{item.description}</td><td className="num">{item.quantity}</td></tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
             )}
-            <p style={{ margin: 0 }}>Cliente: {detail.customer.display_name}</p>
-            <p style={{ margin: 0 }}>Comprobante: {detail.document?.document_number ?? "Sin comprobante"}</p>
-            <h3 style={{ margin: "4px 0 0" }}>Ítems comerciales</h3>
-            {detail.items.length === 0 ? (
-              <p style={{ margin: 0, color: "var(--text-muted)" }}>Sin ítems registrados.</p>
-            ) : (
-              <ul style={{ margin: 0, paddingLeft: "20px" }}>
-                {detail.items.map((item, index) => (
-                  <li key={index}>
-                    {item.description} · {item.quantity} · {formatCurrency(item.line_total, currencyCode)}
-                  </li>
-                ))}
-              </ul>
-            )}
-            {detail.operational_items.length > 0 && <>
-              <h3 style={{ margin: "4px 0 0" }}>Trabajos y repuestos operativos</h3>
-              <ul style={{ margin: 0, paddingLeft: "20px" }}>
-                {detail.operational_items.map((item, index) => (
-                  <li key={index}>{item.description} · {item.quantity}</li>
-                ))}
-              </ul>
-            </>}
+
             {selected?.record_type === "sale" && (
               <SaleDeliveries
                 key={selected.record_id}
@@ -354,41 +471,54 @@ export function SalesWorkspace() {
                 customer={detail.customer.display_name}
               />
             )}
-            <h3 style={{ margin: "4px 0 0" }}>Pagos</h3>
-            {detail.payments.length === 0 ? (
-              <p style={{ margin: 0, color: "var(--text-muted)" }}>Sin pagos registrados.</p>
-            ) : (
-              <ul style={{ margin: 0, paddingLeft: "20px" }}>
-                {detail.payments.map((payment, index) => {
-                  const installments = payment.installment_count > 1 ? ` · ${payment.installment_count} cuotas` : "";
-                  const surcharge = payment.surcharge_amount > 0
-                    ? ` · Recargo ${formatCurrency(payment.surcharge_amount, payment.currency_code)}`
-                    : "";
-                  const summary = `${payment.method_name} · ${formatCurrency(payment.amount, payment.currency_code)}`
-                    + `${installments}${surcharge}`;
-                  return (
-                    <li key={index} style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                      <span
-                        style={
-                          payment.reversed
-                            ? { textDecoration: "line-through", color: "var(--text-muted)" }
-                            : undefined
-                        }
-                      >
-                        {summary}
-                      </span>
-                      {payment.reversed && <span className="flow-status-pill cancelled">Revertido</span>}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-            <p style={{ margin: 0 }}>
-              Envío: {detail.shipping ? formatCurrency(detail.shipping.charged_amount_ars, "ARS") : "Sin envío"}
-            </p>
-            {detail.shipping?.internal_cost_ars != null && (
-              <p style={{ margin: 0 }}>Costo del envío: {formatCurrency(detail.shipping.internal_cost_ars, "ARS")}</p>
-            )}
+
+            <section className="sale-detail__section">
+              <h3 className="sale-detail__title">Pagos</h3>
+              {detail.payments.length === 0 ? (
+                <p className="sale-detail__empty">Sin pagos registrados.</p>
+              ) : (
+                <ul className="sale-detail__payments">
+                  {detail.payments.map((payment, index) => {
+                    const installments = payment.installment_count > 1 ? ` · ${payment.installment_count} cuotas` : "";
+                    const surcharge = payment.surcharge_amount > 0
+                      ? ` · Recargo ${formatCurrency(payment.surcharge_amount, payment.currency_code)}`
+                      : "";
+                    const paymentSummary = `${payment.method_name} · ${formatCurrency(payment.amount, payment.currency_code)}`
+                      + `${installments}${surcharge}`;
+                    return (
+                      <li key={index} className="sale-detail__payment">
+                        <span
+                          style={
+                            payment.reversed
+                              ? { textDecoration: "line-through", color: "var(--text-muted)" }
+                              : undefined
+                          }
+                        >
+                          {paymentSummary}
+                        </span>
+                        {payment.reversed && <span className="flow-status-pill cancelled">Revertido</span>}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
+
+            <section className="sale-detail__section">
+              <h3 className="sale-detail__title">Envío</h3>
+              <dl className="sale-detail__summary">
+                <div className="sale-detail__stat">
+                  <dt>Cobrado</dt>
+                  <dd>{detail.shipping ? formatCurrency(detail.shipping.charged_amount_ars, "ARS") : "Sin envío"}</dd>
+                </div>
+                {detail.shipping?.internal_cost_ars != null && (
+                  <div className="sale-detail__stat">
+                    <dt>Costo del envío</dt>
+                    <dd>{formatCurrency(detail.shipping.internal_cost_ars, "ARS")}</dd>
+                  </div>
+                )}
+              </dl>
+            </section>
           </div>
         )}
       </Modal>

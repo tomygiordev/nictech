@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Ban, Check, Copy, Download, FileSearch, RotateCcw, ShieldCheck, TriangleAlert, Trash2, X } from "lucide-react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
@@ -9,6 +10,7 @@ import {
   cancelResetPendingStorefrontOrder, downloadOperationalBackup, getResetWebPublicationPaused, listResetPendingStorefrontOrders,
   resetOperationalData, resumeResetWebPublication, type ResetDataResult,
 } from "./resetDataApi";
+import "./resetData.css";
 
 const formSchema = (phrase: string) => z.object({
   understood: z.boolean().refine((value) => value, "Marcá la casilla para confirmar."),
@@ -54,6 +56,18 @@ function OwnerResetDataPanel({ organizationId, userId, email }: { organizationId
   const phrase = org.data?.id === organizationId ? `BORRAR TODOS LOS DATOS DE ${org.data.display_name}` : "";
   const form = useForm<FormValues>({ defaultValues: initialValues, resolver: zodResolver(formSchema(phrase)) });
   const { errors, isSubmitting } = form.formState;
+  const [copied, setCopied] = useState(false);
+  const watched = form.watch();
+  const readyToConfirm = Boolean(phrase) && formSchema(phrase).safeParse(watched).success;
+  const copyPhrase = async () => {
+    try {
+      await navigator.clipboard.writeText(phrase);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+    }
+  };
   const submit = form.handleSubmit(async (values) => {
     if (!phrase || !email || downloading || resuming || cancelOrder.isPending) return;
     setError("");
@@ -99,64 +113,95 @@ function OwnerResetDataPanel({ organizationId, userId, email }: { organizationId
       setResuming(false);
     }
   };
+  const busy = isSubmitting || downloading || resuming || cancelOrder.isPending;
   return (
-    <section className="flow-card system-reset-panel" aria-labelledby="system-reset-heading">
-      <h2 id="system-reset-heading" className="flow-card__title">Borrar todos los datos operativos</h2>
-      <p>
+    <section className="flow-card system-reset-panel reset-panel" aria-labelledby="system-reset-heading">
+      <div className="reset-panel__header">
+        <span className="reset-panel__icon" aria-hidden="true"><TriangleAlert size={20} /></span>
+        <div>
+          <h2 id="system-reset-heading" className="flow-card__title">Borrar todos los datos operativos</h2>
+          <p className="flow-card__subtitle">Zona de peligro: pensada para dejar el sistema en limpio antes de empezar a operar.</p>
+        </div>
+      </div>
+      <p className="reset-panel__warning">
         <strong>Esta acción no se puede deshacer.</strong> Cerrá las cajas, resolvé los pagos pendientes, bloqueá la escritura legacy
         y pausá el cobro y la sincronización inversa antes de empezar.
       </p>
-      <ul>
-        <li>
-          Se borran ventas, pagos, caja, stock, reparaciones, presupuestos, compras, proveedores, clientes, productos y pedidos del ERP.
-        </li>
-        <li>Se conservan la organización, sucursales, usuarios, roles, auditoría, configuración y catálogos maestros
-          (tipos, categorías, marcas, modelos y atributos).</li>
-        <li>No borra datos de la tienda pública, archivos adjuntos en Storage ni registros de servicios externos.</li>
-        <li>La publicación de los productos de esta organización queda pausada hasta que la vuelvas a activar.</li>
-      </ul>
-      <div>
-        <button type="button" className="btn-secondary" disabled={downloading || isSubmitting}
-          onClick={() => void exportBackup()}>{downloading ? "Preparando CSV…" : "Descargar respaldo CSV"}</button>
-        <p>Exporta los clientes, productos con stock, ventas y reparaciones visibles para tu sesión. No es una copia restaurable.</p>
+      <div className="reset-panel__columns">
+        <div className="reset-panel__column reset-panel__column--delete">
+          <h3><Trash2 size={15} aria-hidden="true" /> Qué se borra</h3>
+          <ul>
+            <li><X size={14} aria-hidden="true" />
+              <span>Se borran ventas, pagos, caja, stock, reparaciones, presupuestos, compras, proveedores, clientes, productos
+                y pedidos del ERP.</span></li>
+            <li><Ban size={14} aria-hidden="true" />
+              <span>La publicación de los productos de esta organización queda pausada hasta que la vuelvas a activar.</span></li>
+          </ul>
+        </div>
+        <div className="reset-panel__column reset-panel__column--keep">
+          <h3><ShieldCheck size={15} aria-hidden="true" /> Qué se conserva</h3>
+          <ul>
+            <li><Check size={14} aria-hidden="true" />
+              <span>Se conservan la organización, sucursales, usuarios, roles, auditoría, configuración y catálogos maestros
+                (tipos, categorías, marcas, modelos y atributos).</span></li>
+            <li><Check size={14} aria-hidden="true" />
+              <span>No borra datos de la tienda pública, archivos adjuntos en Storage ni registros de servicios externos.</span></li>
+          </ul>
+        </div>
+      </div>
+      <div className="reset-panel__block">
+        <div className="reset-panel__row">
+          <button type="button" className="btn-secondary" disabled={downloading || isSubmitting}
+            onClick={() => void exportBackup()}><Download size={16} aria-hidden="true" />
+            {downloading ? "Preparando CSV…" : "Descargar respaldo CSV"}</button>
+          <p className="system-muted-meta">Exporta los clientes, productos con stock, ventas y reparaciones visibles para tu sesión. No es una copia restaurable.</p>
+        </div>
         {backupStatus && <p role="status">{backupStatus}</p>}
       </div>
       {pendingOrders.isError && <p role="alert">No se pudieron consultar los pedidos pendientes.</p>}
       {pendingOrders.data && pendingOrders.data.length > 0 && (
-        <div>
-          <h3>Pedidos pendientes sin vencimiento registrado</h3>
-          <p>Bloquean el borrado hasta que los resuelvas. Cancelarlos acá no desactiva el enlace en Mercado Pago.</p>
-          <ul>
-            {pendingOrders.data.map(({ id }) => (
-              <li key={id}>
-                <code>{id}</code>{" "}
-                <button type="button" className="btn-secondary" disabled={isSubmitting || cancelOrder.isPending}
-                  onClick={() => { cancelOrder.reset(); setOrderToCancel(id); }}>
-                  Cancelar pedido pendiente
-                </button>
-                {orderToCancel === id && (
-                  <div>
-                    <p role="alert">Verificá en Mercado Pago que no se haya pagado: si se paga después, va a conciliación manual.</p>
-                    <div className="system-inline-actions">
-                      <button type="button" className="btn-danger" disabled={isSubmitting || cancelOrder.isPending}
-                        onClick={() => cancelOrder.mutate(id)}>Confirmar cancelación</button>
-                      <button type="button" className="btn-secondary" disabled={cancelOrder.isPending}
-                        onClick={() => setOrderToCancel(null)}>Volver</button>
-                    </div>
-                  </div>
-                )}
-              </li>
-            ))}
-          </ul>
+        <div className="reset-panel__block">
+          <h3 className="reset-panel__subtitle">Pedidos pendientes sin vencimiento registrado</h3>
+          <p className="system-muted-meta">Bloquean el borrado hasta que los resuelvas. Cancelarlos acá no desactiva el enlace en Mercado Pago.</p>
+          <div className="flow-table-wrapper">
+            <table className="flow-table">
+              <thead><tr><th scope="col">Pedido</th><th scope="col">Fecha</th><th scope="col">Acción</th></tr></thead>
+              <tbody>
+                {pendingOrders.data.map(({ id, created_at: createdAt }) => (
+                  <tr key={id}>
+                    <td><code title={id}>{id.slice(0, 8)}</code></td>
+                    <td>{formatOrderDate(createdAt)}</td>
+                    <td>
+                      <button type="button" className="btn-secondary" disabled={isSubmitting || cancelOrder.isPending}
+                        onClick={() => { cancelOrder.reset(); setOrderToCancel(id); }}>
+                        Cancelar pedido pendiente
+                      </button>
+                      {orderToCancel === id && (
+                        <div className="reset-panel__confirm">
+                          <p role="alert">Verificá en Mercado Pago que no se haya pagado: si se paga después, va a conciliación manual.</p>
+                          <div className="system-inline-actions">
+                            <button type="button" className="btn-danger" disabled={isSubmitting || cancelOrder.isPending}
+                              onClick={() => cancelOrder.mutate(id)}>Confirmar cancelación</button>
+                            <button type="button" className="btn-secondary" disabled={cancelOrder.isPending}
+                              onClick={() => setOrderToCancel(null)}>Volver</button>
+                          </div>
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
       {cancelOrder.isSuccess && <p role="status">Pedido pendiente cancelado.</p>}
       {cancelOrder.isError && <p role="alert">{cancelOrder.error.message}</p>}
       {publication.data && (
-        <div>
+        <div className="reset-panel__block reset-panel__row">
           <p>La publicación web está pausada. Recargá y publicá el catálogo del ERP antes de reabrir la tienda.</p>
           <button type="button" className="btn-secondary" disabled={resuming || isSubmitting || downloading}
-            onClick={() => void resume()}>Reactivar publicación web</button>
+            onClick={() => void resume()}><RotateCcw size={16} aria-hidden="true" />Reactivar publicación web</button>
         </div>
       )}
       {publicationMessage && <p role={publicationMessage.error ? "alert" : "status"}>{publicationMessage.text}</p>}
@@ -165,27 +210,54 @@ function OwnerResetDataPanel({ organizationId, userId, email }: { organizationId
       {!phrase && <p role="status">{org.isPending ? "Cargando el nombre de la organización…" : "No se pudo leer la organización."}</p>}
       {phrase && email && (
         <form onSubmit={(event) => void submit(event)} noValidate autoComplete="off">
-          <fieldset disabled={isSubmitting || downloading || resuming || cancelOrder.isPending} className="system-reset-confirmations">
+          <fieldset disabled={busy} className="system-reset-confirmations reset-panel__steps">
             <legend>Confirmaciones de borrado</legend>
-            <label>
-              <input type="checkbox" {...form.register("understood")} aria-invalid={Boolean(errors.understood)} />{" "}
-              Entiendo qué datos se borrarán.
-            </label>
-            {errors.understood && <span role="alert">{errors.understood.message}</span>}
-            <label htmlFor="system-reset-phrase">Frase exacta</label>
-            <code>{phrase}</code>
-            <input id="system-reset-phrase" className="flow-input" type="text" {...form.register("phrase")}
-              spellCheck={false} autoCapitalize="off" aria-invalid={Boolean(errors.phrase)} />
-            {errors.phrase && <span role="alert">{errors.phrase.message}</span>}
-            <label htmlFor="system-reset-reason">Motivo del borrado</label>
-            <input id="system-reset-reason" className="flow-input" type="text" {...form.register("reason")}
-              maxLength={500} aria-invalid={Boolean(errors.reason)} />
-            {errors.reason && <span role="alert">{errors.reason.message}</span>}
-            <label htmlFor="system-reset-password">Reingresá tu contraseña</label>
-            <input id="system-reset-password" className="flow-input" type="password" {...form.register("password")}
-              autoComplete="current-password" aria-invalid={Boolean(errors.password)} />
-            {errors.password && <span role="alert">{errors.password.message}</span>}
-            <button className="btn-danger" type="submit">
+            <div className="reset-step">
+              <span className="reset-step__number" aria-hidden="true">1</span>
+              <div className="reset-step__body">
+                <label className="reset-check">
+                  <input type="checkbox" {...form.register("understood")} aria-invalid={Boolean(errors.understood)} />
+                  <span>Entiendo qué datos se borrarán.</span>
+                </label>
+                {errors.understood && <span role="alert" className="reset-step__error">{errors.understood.message}</span>}
+              </div>
+            </div>
+            <div className="reset-step">
+              <span className="reset-step__number" aria-hidden="true">2</span>
+              <div className="reset-step__body">
+                <label htmlFor="system-reset-phrase">Frase exacta</label>
+                <div className="reset-phrase">
+                  <code>{phrase}</code>
+                  <button type="button" className="btn-secondary" aria-label="Copiar frase" onClick={() => void copyPhrase()}>
+                    {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+                    {copied ? "Copiada" : "Copiar"}
+                  </button>
+                </div>
+                <input id="system-reset-phrase" className="flow-input" type="text" {...form.register("phrase")}
+                  spellCheck={false} autoCapitalize="off" aria-invalid={Boolean(errors.phrase)} />
+                {errors.phrase && <span role="alert" className="reset-step__error">{errors.phrase.message}</span>}
+              </div>
+            </div>
+            <div className="reset-step">
+              <span className="reset-step__number" aria-hidden="true">3</span>
+              <div className="reset-step__body">
+                <label htmlFor="system-reset-reason">Motivo del borrado</label>
+                <input id="system-reset-reason" className="flow-input" type="text" {...form.register("reason")}
+                  maxLength={500} aria-invalid={Boolean(errors.reason)} />
+                {errors.reason && <span role="alert" className="reset-step__error">{errors.reason.message}</span>}
+              </div>
+            </div>
+            <div className="reset-step">
+              <span className="reset-step__number" aria-hidden="true">4</span>
+              <div className="reset-step__body">
+                <label htmlFor="system-reset-password">Reingresá tu contraseña</label>
+                <input id="system-reset-password" className="flow-input" type="password" {...form.register("password")}
+                  autoComplete="current-password" aria-invalid={Boolean(errors.password)} />
+                {errors.password && <span role="alert" className="reset-step__error">{errors.password.message}</span>}
+              </div>
+            </div>
+            <button className="btn-danger" type="submit" disabled={!readyToConfirm}>
+              <Trash2 size={16} aria-hidden="true" />
               {isSubmitting ? "Verificando y borrando…" : "Confirmar borrado"}
             </button>
           </fieldset>
@@ -193,7 +265,7 @@ function OwnerResetDataPanel({ organizationId, userId, email }: { organizationId
       )}
       {error && <p role="alert">{error}</p>}
       {result && (
-        <div>
+        <div className="reset-panel__block">
           <p role="status">Borrado completado: {Object.values(result.counts).reduce((sum, count) => sum + count, 0)} filas eliminadas.</p>
           {result.expired_pending_orders.length > 0 && (
             <details>
@@ -202,7 +274,7 @@ function OwnerResetDataPanel({ organizationId, userId, email }: { organizationId
             </details>
           )}
           <details>
-            <summary>Ver conteos por tabla</summary>
+            <summary><FileSearch size={14} aria-hidden="true" /> Ver conteos por tabla</summary>
             <div className="flow-table-wrapper">
               <table className="flow-table">
                 <thead><tr><th scope="col">Tabla</th><th scope="col">Filas borradas</th></tr></thead>
@@ -214,4 +286,11 @@ function OwnerResetDataPanel({ organizationId, userId, email }: { organizationId
       )}
     </section>
   );
+}
+
+function formatOrderDate(value: string | null | undefined) {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return new Intl.DateTimeFormat("es-AR", { dateStyle: "short", timeStyle: "short" }).format(date);
 }

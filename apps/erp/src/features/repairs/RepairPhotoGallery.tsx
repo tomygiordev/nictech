@@ -6,9 +6,9 @@ import { toUserMessage } from "../../lib/errors";
 import { listRepairPhotos, uploadRepairPhotos, type RepairPhoto } from "./api";
 import { RepairPhotosField } from "./RepairPhotosField";
 
-type Props = { orderId: string; canEdit: boolean };
+type Props = { orderId: string; canEdit: boolean; closed?: boolean };
 
-export function RepairPhotoGallery({ orderId, canEdit }: Props) {
+export function RepairPhotoGallery({ orderId, canEdit, closed = false }: Props) {
   const [photos, setPhotos] = useState<RepairPhoto[]>([]);
   const [files, setFiles] = useState<File[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
@@ -59,8 +59,11 @@ export function RepairPhotoGallery({ orderId, canEdit }: Props) {
 
   const current = selected === null ? null : photos[selected];
   return (
-    <section className="flow-card repair-detail-card" aria-label="Fotos del equipo">
-      <h3 className="repair-detail-card__title">Fotos del equipo</h3>
+    <section className="repair-block" aria-label="Fotos del equipo">
+      <div className="repair-block__head">
+        <h3 className="repair-block__title">Fotos del equipo</h3>
+        {!loading && <span className="repair-muted">{photos.length} de 5</span>}
+      </div>
       {loading ? (
         <p className="repair-muted">Cargando fotos…</p>
       ) : photos.length === 0 ? (
@@ -81,9 +84,14 @@ export function RepairPhotoGallery({ orderId, canEdit }: Props) {
         </div>
       )}
       <FormError message={error} />
-      {canEdit && photos.length < 5 && (
+      {canEdit && closed && (
+        <p className="repair-muted repair-block__note">
+          La orden está cerrada: ya no se pueden agregar fotos.
+        </p>
+      )}
+      {canEdit && !closed && photos.length < 5 && (
         <>
-          <RepairPhotosField files={files} onChange={setFiles} existingCount={photos.length} />
+          <RepairPhotosField files={files} onChange={setFiles} existingCount={photos.length} embedded />
           <button
             type="button"
             className="btn-secondary"

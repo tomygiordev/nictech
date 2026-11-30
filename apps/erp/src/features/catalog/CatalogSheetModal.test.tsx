@@ -176,7 +176,7 @@ describe("ficha guiada", () => {
     renderSheet();
     await screen.findByRole("option", { name: "Negro" });
     addColor();
-    fireEvent.click(screen.getByRole("button", { name: "Generar EAN-13 interno" }));
+    fireEvent.click(screen.getByRole("button", { name: "Generar EAN-13 interno Negro" }));
     await waitFor(() => expect(mock.barcodeLookups).toBe(2));
     expect((screen.getByLabelText("Código de barras") as HTMLInputElement).value).toMatch(/^2[0-9]\d{11}$/);
   });
@@ -188,8 +188,10 @@ describe("ficha guiada", () => {
     fireEvent.change(screen.getByLabelText("Envío total ARS"), { target: { value: "40" } });
     fireEvent.change(screen.getByLabelText("Unidades para prorratear"), { target: { value: "4" } });
     fireEvent.click(screen.getByRole("button", { name: "Agregar envío por unidad" }));
-    expect(screen.getByText(/Costo efectivo: \$60.00/)).toHaveTextContent("Markup: 100.00%");
-    expect(screen.getByText(/Costo efectivo: \$60.00/)).toHaveTextContent("Margen: 50.00%");
+    const summary = screen.getByRole("group", { name: "Resumen de costos" });
+    expect(summary).toHaveTextContent(/Costo efectivo\s*ARS\s*60,00/);
+    expect(summary).toHaveTextContent("Markup 100,00%");
+    expect(summary).toHaveTextContent("Margen 50,00%");
     fireEvent.change(screen.getByLabelText("Proveedor"), { target: { value: supplier.id } });
     fireEvent.change(screen.getByLabelText("Código de proveedor"), { target: { value: "PROV-1" } });
     fireEvent.change(screen.getByLabelText("Código secundario"), { target: { value: "ALT-1" } });
@@ -216,7 +218,7 @@ describe("ficha guiada", () => {
     renderSheet(product);
     await screen.findByRole("option", { name: "Negro" });
     expect(screen.getByLabelText("Costo ARS (solo si lo actualizás)")).toHaveValue("100");
-    expect(screen.getByText(/Costo efectivo: \$220\.00/)).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Resumen de costos" })).toHaveTextContent(/Costo efectivo\s*ARS\s*220,00/);
   });
   it("confirma cambios por variante y advierte por ventas previas sin stock", async () => {
     mock.hasSales = true;
@@ -457,6 +459,24 @@ describe("ficha guiada", () => {
     expect(screen.getByLabelText("Nombre (obligatorio)")).toHaveValue("Cable USB");
   });
 
+  it("organiza la ficha en secciones y permite reordenar y quitar fotos", async () => {
+    renderSheet();
+    await screen.findByRole("option", { name: "Negro" });
+    for (const title of ["Clasificación", "Costos y precio", "Códigos", "Variantes y stock", "Publicación web", "Fotos"]) {
+      expect(screen.getByRole("heading", { name: title })).toBeInTheDocument();
+    }
+    fireEvent.change(screen.getByLabelText("Agregar fotos"), {
+      target: { files: [new File(["x"], "a.jpg", { type: "image/jpeg" }), new File(["y"], "b.jpg", { type: "image/jpeg" })] },
+    });
+    expect(screen.getAllByRole("radio", { name: "Principal" })[0]).toBeChecked();
+    expect(screen.getByRole("button", { name: "Subir a.jpg" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Bajar a.jpg" }));
+    expect(screen.getByRole("button", { name: "Subir b.jpg" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Quitar a.jpg" }));
+    expect(screen.queryByRole("button", { name: "Quitar a.jpg" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Quitar b.jpg" })).toBeInTheDocument();
+  });
+
   it("confirma la recodificación en el diálogo del ERP", async () => {
     renderSheet(product);
     await screen.findByRole("option", { name: "Negro" });
@@ -487,7 +507,7 @@ describe("ficha guiada", () => {
     fireEvent.click(screen.getByRole("button", { name: "Agregar costo" }));
     fireEvent.change(screen.getByLabelText("Concepto 1"), { target: { value: "Envío" } });
     fireEvent.change(screen.getByLabelText("Monto 1"), { target: { value: "20" } });
-    expect(screen.getByText(/Costo efectivo: \$120\.00/)).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Resumen de costos" })).toHaveTextContent(/Costo efectivo\s*ARS\s*120,00/);
     save();
     expect(await screen.findByText(/Costo efectivo: 100 → 120/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));

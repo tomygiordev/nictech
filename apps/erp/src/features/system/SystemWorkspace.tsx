@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   Building2,
   ClipboardCheck,
@@ -28,6 +28,7 @@ import {
   type SystemBranch,
   type SystemUser,
 } from "./api";
+import { BranchesPanel } from "./BranchesPanel";
 import { NavigationSettings } from "./NavigationSettings";
 import { PrintSettings } from "./PrintSettings";
 import { RoleAssignment } from "./RoleAssignment";
@@ -79,27 +80,35 @@ export const SystemWorkspace: React.FC<SystemWorkspaceProps> = ({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [settingsSection, setSettingsSection] = useState<SettingsSectionId>("shop");
 
-  useEffect(() => {
-    const fetchData = async () => {
-      try {
-        setLoading(true);
-        setLoadError(null);
-        const [perfiles, sucursales] = await Promise.all([
-          listSystemUsers(),
-          listBranches(),
-        ]);
-        setUsers(perfiles);
-        setBranches(sucursales);
-      } catch (e) {
-        setLoadError(
-          e instanceof Error ? e.message : "No se pudieron leer los datos del sistema.",
-        );
-      } finally {
-        setLoading(false);
-      }
-    };
-    void fetchData();
+  const fetchData = useCallback(async () => {
+    try {
+      setLoading(true);
+      setLoadError(null);
+      const [perfiles, sucursales] = await Promise.all([
+        listSystemUsers(),
+        listBranches(),
+      ]);
+      setUsers(perfiles);
+      setBranches(sucursales);
+    } catch (e) {
+      setLoadError(
+        e instanceof Error ? e.message : "No se pudieron leer los datos del sistema.",
+      );
+    } finally {
+      setLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    void fetchData();
+  }, [fetchData]);
+
+  const handleBranchSaved = (saved: SystemBranch) =>
+    setBranches((previous) =>
+      [...previous.filter(({ id }) => id !== saved.id), saved].sort((left, right) =>
+        left.name.localeCompare(right.name),
+      ),
+    );
 
   const { session, organizationId } = useErpAuth();
   const profileId = session?.user.id;
@@ -161,8 +170,7 @@ export const SystemWorkspace: React.FC<SystemWorkspaceProps> = ({
           <div className="system-section-stack">
             <SetupWizard key={organizationId} branches={branches} users={users} loading={loading} error={loadError}
               onSelectModule={onSelectModule}
-              onBranchSaved={(saved) => setBranches((previous) => [...previous.filter(({ id }) => id !== saved.id), saved]
-                .sort((left, right) => left.name.localeCompare(right.name)))} />
+              onBranchSaved={handleBranchSaved} />
             <ResetDataPanel />
           </div>
         );
@@ -290,65 +298,13 @@ export const SystemWorkspace: React.FC<SystemWorkspaceProps> = ({
       )}
 
       {activeModuleId === "locations" && (
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))",
-            gap: "20px",
-          }}
-        >
-          {loading ? (
-            <StatePanel type="loading" message="Cargando sucursales…" />
-          ) : loadError ? (
-            <StatePanel
-              type="error"
-              title="No se pudieron leer las sucursales"
-              message={loadError}
-            />
-          ) : branches.length === 0 ? (
-            <div
-              className="flow-card"
-              style={{ padding: "32px", textAlign: "center", color: "var(--text-muted)" }}
-            >
-              Todavía no hay sucursales registradas.
-            </div>
-          ) : (
-            branches.map((b) => (
-              <div key={b.id} className="flow-card">
-                <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    marginBottom: "12px",
-                  }}
-                >
-                  <div className="flow-kpi-card__icon-box green">
-                    <Building2 size={20} />
-                  </div>
-                  <span className={`flow-status-pill ${b.is_active ? "completed" : "neutral"}`}>
-                    {b.is_active ? "Activa" : "Inactiva"}
-                  </span>
-                </div>
-                <strong style={{ fontSize: "18px" }}>{b.name}</strong>
-                <p style={{ fontSize: "12px", color: "var(--text-muted)", margin: "4px 0 16px" }}>
-                  Código: {b.code} {b.phone ? `• Tel: ${b.phone}` : ""}
-                </p>
-                <div
-                  style={{
-                    padding: "12px",
-                    background: "var(--canvas-bg)",
-                    borderRadius: "10px",
-                    fontSize: "12px",
-                    color: "var(--text-muted)",
-                  }}
-                >
-                  Sucursal habilitada para transacciones y control de inventario.
-                </div>
-              </div>
-            ))
-          )}
-        </div>
+        <BranchesPanel
+          branches={branches}
+          loading={loading}
+          error={loadError}
+          onRetry={() => void fetchData()}
+          onBranchSaved={handleBranchSaved}
+        />
       )}
 
       {activeModuleId === "settings" && (

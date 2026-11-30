@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { z } from "zod";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { ChevronLeft, ChevronRight, Pencil, RefreshCw, Search } from "lucide-react";
+import { Calculator, ChevronLeft, ChevronRight, Eye, Pencil, RefreshCw, Search } from "lucide-react";
 import {
   ConfirmDialog,
   FeedbackAlert,
@@ -13,6 +13,7 @@ import { useErpAuth } from "../../auth/ErpAuthContext";
 import { toUserMessage } from "../../lib/errors";
 import { formatCurrency } from "../../lib/formatters";
 import { supabase } from "../../lib/supabase";
+import "./priceGrid.css";
 import { loadCatalogTypes, type CatalogType } from "./catalogTypesApi";
 import {
   MAX_PRICE_CHANGES,
@@ -54,6 +55,21 @@ const inlinePriceSchema = z.coerce.number({ message: "Ingresá un precio válido
 interface MasterOption { id: string; name: string }
 
 const pct = (value: number | null) => (value === null ? "—" : `${value.toLocaleString("es-AR", { maximumFractionDigits: 1 })} %`);
+
+/** Color del badge según el rango de rentabilidad (margen o markup, en %). */
+function profitTone(value: number | null, thresholds: { low: number; high: number }): string {
+  if (value === null) return "neutral";
+  if (value < thresholds.low) return "cancelled";
+  if (value < thresholds.high) return "pending";
+  return "completed";
+}
+
+function ProfitBadge({ value, thresholds }: { value: number | null; thresholds: { low: number; high: number } }) {
+  return <span className={`flow-status-pill ${profitTone(value, thresholds)}`}>{pct(value)}</span>;
+}
+
+const MARGIN_RANGE = { low: 15, high: 30 };
+const MARKUP_RANGE = { low: 20, high: 50 };
 
 export function PriceGridPanel() {
   const { hasPermission } = useErpAuth();
@@ -241,6 +257,13 @@ export function PriceGridPanel() {
     [preview],
   );
 
+  const previewTotals = useMemo(() => {
+    const applicable = previewData?.applicable ?? [];
+    const delta = applicable.reduce((sum, line) => sum + (line.delta ?? 0), 0);
+    const before = applicable.reduce((sum, line) => sum + line.price, 0);
+    return { delta: roundPrice(delta), variation: before > 0 ? (delta / before) * 100 : null };
+  }, [previewData]);
+
   const confirmBulk = async () => {
     if (!previewData || previewData.applicable.length === 0) return;
     setSaving(true);
@@ -269,9 +292,10 @@ export function PriceGridPanel() {
     after: priceMetrics(pendingEdit.newPrice, pendingEdit.line.cost),
   } : null;
 
+  const scopeLabel = form.watch("scope");
   return (
-    <div className="flow-card" aria-label="Precios por producto">
-      <div className="flow-card__header" style={{ flexWrap: "wrap", gap: "12px" }}>
+    <section className="flow-card price-grid" aria-label="Precios por producto">
+      <div className="flow-card__header price-grid__header">
         <div>
           <h2 className="flow-card__title">Precios por producto</h2>
           <p className="flow-card__subtitle">
@@ -285,26 +309,27 @@ export function PriceGridPanel() {
 
       {feedback && <FeedbackAlert type={feedback.type} message={feedback.message} onClose={() => setFeedback(null)} />}
 
-      <div style={{ display: "flex", flexWrap: "wrap", gap: "10px", marginBottom: "12px" }}>
-        <label className="erp-form-group" style={{ flex: "2 1 220px" }}>Buscar
-          <span style={{ position: "relative", display: "block" }}>
-            <Search size={14} style={{ position: "absolute", left: 10, top: 12, opacity: 0.6 }} aria-hidden />
-            <input className="erp-form-input" style={{ paddingLeft: 30 }} value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Nombre o código" />
+      <div className="price-grid__toolbar">
+        <label className="erp-form-group price-grid__search">
+          Buscar
+          <span className="flow-search-pill">
+            <Search size={15} aria-hidden />
+            <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Nombre o código" aria-label="Buscar por nombre o código" />
           </span>
         </label>
-        <label className="erp-form-group" style={{ flex: "1 1 150px" }}>Tipo
+        <label className="erp-form-group">Tipo
           <select className="erp-form-input" value={typeId} onChange={(event) => setTypeId(event.target.value)}>
             <option value="">Todos</option>
             {types.map((type) => <option key={type.id} value={type.id}>{type.name}</option>)}
           </select>
         </label>
-        <label className="erp-form-group" style={{ flex: "1 1 150px" }}>Categoría
+        <label className="erp-form-group">Categoría
           <select className="erp-form-input" value={categoryId} onChange={(event) => setCategoryId(event.target.value)}>
             <option value="">Todas</option>
             {categories.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select>
         </label>
-        <label className="erp-form-group" style={{ flex: "1 1 150px" }}>Marca
+        <label className="erp-form-group">Marca
           <select className="erp-form-input" value={brandId} onChange={(event) => setBrandId(event.target.value)}>
             <option value="">Todas</option>
             {brands.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
@@ -314,28 +339,48 @@ export function PriceGridPanel() {
 
       {canManage && (
         <form
+          className="price-grid__adjust"
           onSubmit={form.handleSubmit((values) => openPreview(values))}
-          style={{ display: "flex", flexWrap: "wrap", gap: "10px", alignItems: "flex-end", marginBottom: "12px" }}
           noValidate
           aria-label="Ajuste masivo de precios"
         >
-          <label className="erp-form-group">Ajuste masivo
-            <select className="erp-form-input" {...form.register("mode")}>
-              <option value="percent">Por porcentaje (%)</option>
-              <option value="amount">Por monto ($)</option>
-            </select>
-          </label>
-          <label className="erp-form-group">Valor (negativo para bajar)
-            <input className="erp-form-input" type="number" step="0.01" {...form.register("value")} />
-            {form.formState.errors.value && <span role="alert" style={{ color: "var(--rose-text)", fontSize: "12px" }}>{form.formState.errors.value.message}</span>}
-          </label>
-          <label className="erp-form-group">Aplicar a
-            <select className="erp-form-input" {...form.register("scope")}>
-              <option value="selection">Selección ({selected.size})</option>
-              <option value="filter">Todo el filtro ({total} productos)</option>
-            </select>
-          </label>
-          <button className="btn-primary" type="submit" disabled={previewing}>{previewing ? "Calculando…" : "Ver vista previa"}</button>
+          <div className="price-grid__adjust-head">
+            <span className="price-grid__adjust-icon"><Calculator size={18} aria-hidden /></span>
+            <div>
+              <h3 className="price-grid__adjust-title">Ajuste masivo</h3>
+              <p className="price-grid__adjust-sub">
+                Subí o bajá precios por porcentaje o monto. Primero ves una vista previa y recién después se aplica.
+              </p>
+            </div>
+          </div>
+          <div className="price-grid__adjust-fields">
+            <label className="erp-form-group">Tipo de ajuste
+              <select className="erp-form-input" {...form.register("mode")}>
+                <option value="percent">Por porcentaje (%)</option>
+                <option value="amount">Por monto ($)</option>
+              </select>
+            </label>
+            <label className="erp-form-group">Valor (negativo para bajar)
+              <input className="erp-form-input" type="number" step="0.01" {...form.register("value")} />
+              {form.formState.errors.value && <span role="alert" className="price-grid__error">{form.formState.errors.value.message}</span>}
+            </label>
+            <label className="erp-form-group">Aplicar a
+              <select className="erp-form-input" {...form.register("scope")}>
+                <option value="selection">Selección ({selected.size})</option>
+                <option value="filter">Todo el filtro ({total} productos)</option>
+              </select>
+            </label>
+            <div className="price-grid__adjust-submit">
+              <button className="btn-primary" type="submit" disabled={previewing}>
+                <Eye size={15} aria-hidden />{previewing ? "Calculando…" : "Ver vista previa"}
+              </button>
+            </div>
+          </div>
+          <p className="price-grid__adjust-hint" data-scope={scopeLabel}>
+            {scopeLabel === "selection"
+              ? `Se ajustarán los ${selected.size} precios tildados en la tabla.`
+              : `Se ajustarán los ${total} productos que coinciden con los filtros (hasta ${MAX_PRICE_CHANGES} por vez).`}
+          </p>
         </form>
       )}
       {!canManage && <StatePanel type="empty" title="Modo consulta" message="Tu rol puede consultar los precios, pero no modificarlos." />}
@@ -345,16 +390,16 @@ export function PriceGridPanel() {
         : lines.length === 0 ? <StatePanel type="empty" title="Sin productos" message="No hay productos que coincidan con los filtros." />
         : (
           <div className="flow-table-wrapper">
-            <table className="flow-table">
+            <table className="flow-table flow-table--dense">
               <thead>
                 <tr>
-                  {canManage && <th><input type="checkbox" aria-label="Seleccionar la página" checked={allPageSelected} onChange={togglePage} /></th>}
+                  {canManage && <th style={{ width: 36 }}><input type="checkbox" aria-label="Seleccionar la página" checked={allPageSelected} onChange={togglePage} /></th>}
                   <th>Producto</th><th>Tipo</th><th>Categoría</th><th>Marca</th>
                   {canViewCost && <th className="num">Costo efectivo</th>}
                   <th className="num">Precio</th>
                   {canViewCost && <th className="num">Markup</th>}
                   {canViewCost && <th className="num">Margen</th>}
-                  {canManage && <th aria-label="Acciones" />}
+                  {canManage && <th className="num" aria-label="Acciones" />}
                 </tr>
               </thead>
               <tbody>
@@ -362,19 +407,19 @@ export function PriceGridPanel() {
                   const metrics = priceMetrics(line.price, line.cost);
                   const isEditing = editing?.key === line.key;
                   return (
-                    <tr key={line.key}>
+                    <tr key={line.key} className={line.variantId ? "price-grid__variant-row" : undefined}>
                       {canManage && <td><input type="checkbox" aria-label={`Seleccionar ${line.label}`} checked={selected.has(line.key)} onChange={() => toggleLine(line)} /></td>}
-                      <td style={line.variantId ? { paddingLeft: 28 } : undefined}>
-                        <strong>{line.label}</strong><div style={{ fontSize: 11, opacity: 0.7 }}>{line.code}</div>
-                        {line.webPrice !== null && <div style={{ fontSize: 11, color: "var(--warning, #b45309)" }}>Tiene precio web propio: {formatCurrency(line.webPrice)} — este cambio no afecta la tienda</div>}
+                      <td className={line.variantId ? "price-grid__variant-cell" : undefined}>
+                        <strong className="price-grid__name">{line.label}</strong>
+                        <div className="price-grid__code">{line.code}</div>
+                        {line.webPrice !== null && <div className="price-grid__web-note">Tiene precio web propio: {formatCurrency(line.webPrice)} — este cambio no afecta la tienda</div>}
                       </td>
                       <td>{line.typeName ?? "—"}</td><td>{line.categoryName ?? "—"}</td><td>{line.brandName ?? "—"}</td>
                       {canViewCost && <td className="num">{formatCurrency(line.cost)}</td>}
                       <td className="num">
                         {isEditing ? (
                           <input
-                            className="erp-form-input"
-                            style={{ width: 120 }}
+                            className="erp-form-input price-grid__price-input"
                             type="number"
                             step="0.01"
                             autoFocus
@@ -388,15 +433,15 @@ export function PriceGridPanel() {
                           />
                         ) : <span className="amount-val">{formatCurrency(line.price)}</span>}
                       </td>
-                      {canViewCost && <td className="num">{pct(metrics.markup)}</td>}
-                      {canViewCost && <td className="num">{pct(metrics.margin)}</td>}
+                      {canViewCost && <td className="num"><ProfitBadge value={metrics.markup} thresholds={MARKUP_RANGE} /></td>}
+                      {canViewCost && <td className="num"><ProfitBadge value={metrics.margin} thresholds={MARGIN_RANGE} /></td>}
                       {canManage && (
-                        <td>
+                        <td className="num">
                           {isEditing ? (
-                            <>
-                              <button type="button" className="pag-btn" onClick={() => requestInlineSave(line)}>Guardar</button>{" "}
-                              <button type="button" className="pag-btn" onClick={() => setEditing(null)}>Cancelar</button>
-                            </>
+                            <span className="price-grid__row-actions">
+                              <button type="button" className="btn-primary price-grid__mini-btn" onClick={() => requestInlineSave(line)}>Guardar</button>
+                              <button type="button" className="btn-secondary price-grid__mini-btn" onClick={() => setEditing(null)}>Cancelar</button>
+                            </span>
                           ) : (
                             <button type="button" className="pag-btn" title="Editar precio" aria-label={`Editar precio de ${line.label}`} onClick={() => setEditing({ key: line.key, text: String(line.price) })}><Pencil size={14} /></button>
                           )}
@@ -406,15 +451,23 @@ export function PriceGridPanel() {
                   );
                 })}
               </tbody>
-              <tfoot><tr><td colSpan={colCount} style={{ fontSize: 12, opacity: 0.8 }}>{total} productos · página {page + 1} de {lastPage + 1}{!canViewCost ? " · Tu rol no ve costos." : ""}</td></tr></tfoot>
             </table>
           </div>
         )}
 
-      {total > PRICE_GRID_PAGE_SIZE && (
-        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 10 }}>
-          <button type="button" className="pag-btn" disabled={page === 0 || loading} onClick={() => setPage((p) => Math.max(0, p - 1))} aria-label="Página anterior"><ChevronLeft size={14} /></button>
-          <button type="button" className="pag-btn" disabled={page >= lastPage || loading} onClick={() => setPage((p) => Math.min(lastPage, p + 1))} aria-label="Página siguiente"><ChevronRight size={14} /></button>
+      {!loading && !error && lines.length > 0 && (
+        <div className="price-grid__footer">
+          <span>
+            {total} productos · página {page + 1} de {lastPage + 1}
+            {canManage && selected.size > 0 ? ` · ${selected.size} seleccionados` : ""}
+            {!canViewCost ? " · Tu rol no ve costos." : ""}
+          </span>
+          {total > PRICE_GRID_PAGE_SIZE && (
+            <div className="price-grid__pager">
+              <button type="button" className="pag-btn" disabled={page === 0 || loading} onClick={() => setPage((p) => Math.max(0, p - 1))} aria-label="Página anterior"><ChevronLeft size={14} /> Anterior</button>
+              <button type="button" className="pag-btn" disabled={page >= lastPage || loading} onClick={() => setPage((p) => Math.min(lastPage, p + 1))} aria-label="Página siguiente">Siguiente <ChevronRight size={14} /></button>
+            </div>
+          )}
         </div>
       )}
 
@@ -453,6 +506,12 @@ export function PriceGridPanel() {
             {preview.truncated && <FeedbackAlert type="error" message={`El filtro tiene más de ${MAX_PRICE_CHANGES} precios; solo se incluyen los primeros ${MAX_PRICE_CHANGES}. Acotá el filtro para el resto.`} />}
             {previewData.webPriceCount > 0 && <FeedbackAlert type="error" message={`${previewData.webPriceCount} filas tienen precio web propio: el cambio no afecta el precio de la tienda.`} />}
             {previewData.invalidCount > 0 && <FeedbackAlert type="error" message={`${previewData.invalidCount} precios no se pueden ajustar (quedarían en cero o negativos) y se omiten.`} />}
+            <div className="price-preview__totals" aria-label="Totales de la vista previa">
+              <div className="price-preview__stat"><span>Precios a cambiar</span><strong>{previewData.applicable.length}</strong></div>
+              <div className="price-preview__stat"><span>Sin cambio u omitidos</span><strong>{previewData.lines.length - previewData.applicable.length}</strong></div>
+              <div className="price-preview__stat"><span>Variación total</span><strong>{formatCurrency(previewTotals.delta)}</strong></div>
+              <div className="price-preview__stat"><span>Variación promedio</span><strong>{pct(previewTotals.variation)}</strong></div>
+            </div>
             <div className="flow-table-wrapper" style={{ maxHeight: 360, overflowY: "auto" }}>
               <table className="flow-table">
                 <thead><tr><th>Producto</th><th className="num">Precio actual</th><th className="num">Precio nuevo</th><th className="num">Diferencia</th>{canViewCost && <th className="num">Margen</th>}</tr></thead>
@@ -463,7 +522,7 @@ export function PriceGridPanel() {
                       <td className="num">{formatCurrency(line.price)}</td>
                       <td className="num">{line.newPrice === null ? <span title={line.invalidReason ?? undefined}>Omitido</span> : formatCurrency(line.newPrice)}</td>
                       <td className="num">{line.delta === null ? "—" : formatCurrency(line.delta)}</td>
-                      {canViewCost && <td className="num">{pct(line.oldMargin)} → {pct(line.newMargin)}</td>}
+                      {canViewCost && <td className="num"><ProfitBadge value={line.oldMargin} thresholds={MARGIN_RANGE} /> → <ProfitBadge value={line.newMargin} thresholds={MARGIN_RANGE} /></td>}
                     </tr>
                   ))}
                 </tbody>
@@ -472,6 +531,6 @@ export function PriceGridPanel() {
           </>
         )}
       </Modal>
-    </div>
+    </section>
   );
 }

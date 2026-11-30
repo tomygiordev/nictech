@@ -5,8 +5,9 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { repairNoteSchema, type RepairNoteInput } from "./schemas";
 import { RepairPrintActions } from "./RepairPrintActions";
-import { RepairWorkshopPanel } from "./RepairWorkshopPanel";
+import { RepairAssignmentCard, RepairIntakeDetails } from "./RepairWorkshopPanel";
 import { RepairTimeline } from "./RepairTimeline";
+import "./repairDetail.css";
 import { useNavigationVisibility } from "../system/navigation";
 import { RepairIntakeModal } from "./RepairIntakeModal";
 import { RepairLaborModal } from "./RepairLaborModal";
@@ -118,12 +119,17 @@ export interface RepairsWorkspaceProps {
   activeModuleId?: "repairs" | "repair-tests" | "warranties";
   onSelectModule?: (id: ErpModuleId) => void;
   onCreateQuote?: (repairId: string) => void;
+  /** Abre el modal de ingreso al montar (acceso directo del Centro operativo). */
+  initialIntakeOpen?: boolean;
+  onIntakeHandled?: () => void;
 }
 
 export const RepairsWorkspace: React.FC<RepairsWorkspaceProps> = ({
   activeModuleId = "repairs",
   onSelectModule,
   onCreateQuote,
+  initialIntakeOpen = false,
+  onIntakeHandled,
 }) => {
   const { organizationId, branchIds, hasPermission, session } = useErpAuth();
   const quotesVisible = useNavigationVisibility().includes("quotes");
@@ -176,6 +182,11 @@ export const RepairsWorkspace: React.FC<RepairsWorkspaceProps> = ({
   }, [selectedTicket?.id, resetNoteForm]);
 
   const [isNewModalOpen, setIsNewModalOpen] = useState<boolean>(false);
+  useEffect(() => {
+    if (!initialIntakeOpen) return;
+    setIsNewModalOpen(true);
+    onIntakeHandled?.();
+  }, [initialIntakeOpen, onIntakeHandled]);
 
   // QC Test Modal
   const [isQcModalOpen, setIsQcModalOpen] = useState<boolean>(false);
@@ -594,6 +605,10 @@ export const RepairsWorkspace: React.FC<RepairsWorkspaceProps> = ({
     !payment.reversal_of_payment_id &&
     !ticketPayments.some((entry) => entry.reversal_of_payment_id === payment.id);
   const showWorkActionColumn = ticketPayments.some(canReversePayment);
+  const laborTotal = ticketLabor.reduce((sum, labor) => sum + (labor.total_cost_base ?? 0), 0);
+  const paidTotal = ticketPayments.reduce((sum, payment) => sum + payment.amount_base, 0);
+  const balance = laborTotal - paidTotal;
+  const ticketClosed = Boolean(selectedTicket?.status_is_terminal || selectedTicket?.delivery_id);
 
   return (
     <div className="flow-dashboard">
@@ -1122,53 +1137,15 @@ export const RepairsWorkspace: React.FC<RepairsWorkspaceProps> = ({
           }}
           title={`Ficha de Reparación: ${selectedTicket.order_code}`}
           icon={Wrench}
-          maxWidth="780px"
+          maxWidth="1000px"
         >
-          <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
-            <div>
-              <button
-                type="button"
-                className="btn-secondary"
-                disabled={!onCreateQuote || !quotesVisible || !hasPermission("quotes.manage") ||
-                  !hasPermission("quotes.view") || selectedTicket.status_is_terminal || Boolean(selectedTicket.delivery_id)}
-                title={!onCreateQuote || !quotesVisible ? "El módulo Presupuestos no está disponible en esta vista." :
-                  !hasPermission("quotes.view") ? "Necesitás el permiso Ver presupuestos." :
-                  !hasPermission("quotes.manage") ? "Necesitás el permiso Gestionar presupuestos." :
-                  (selectedTicket.status_is_terminal || selectedTicket.delivery_id) ? "La orden está cerrada o finalizada." : undefined}
-                onClick={() => onCreateQuote?.(selectedTicket.id)}
-              >
-                Crear presupuesto
-              </button>
-            </div>
-            {/* Header info bar */}
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                padding: "12px 16px",
-                background: "rgba(255,255,255,0.03)",
-                borderRadius: "8px",
-                border: "1px solid var(--border-line)",
-              }}
-            >
-              <div>
-                <div style={{ fontSize: "11px", color: "var(--text-muted)", textTransform: "uppercase" }}>
-                  Dispositivo
-                </div>
-                <div style={{ fontWeight: 700, fontSize: "16px" }}>
-                  {selectedTicket.brand_snapshot} {selectedTicket.model_snapshot}
-                </div>
-                <div style={{ fontSize: "12px", color: "var(--text-muted)" }}>
-                  Cliente: <strong>{selectedTicket.customer_name}</strong> (
-                  {selectedTicket.customer_phone || "sin teléfono registrado"})
-                </div>
-              </div>
-              <div style={{ textAlign: "right" }}>
-                <div style={{ fontSize: "11px", color: "var(--text-muted)", textTransform: "uppercase" }}>
-                  Estado Actual
-                </div>
-                <div style={{ marginTop: "4px" }}>
+          <div className="repair-detail">
+            <header className="repair-detail__head">
+              <div className="repair-detail__ident">
+                <div className="repair-detail__device-row">
+                  <h3 className="repair-detail__device">
+                    {selectedTicket.brand_snapshot} {selectedTicket.model_snapshot}
+                  </h3>
                   <span
                     className={
                       selectedTicket.delivery_id
@@ -1183,38 +1160,16 @@ export const RepairsWorkspace: React.FC<RepairsWorkspaceProps> = ({
                     )}
                   </span>
                 </div>
-              </div>
-            </div>
-
-            <div
-              style={{
-                display: "flex",
-                flexWrap: "wrap",
-                justifyContent: "space-between",
-                alignItems: "center",
-                gap: "12px",
-                padding: "12px 16px",
-                background: "rgba(255,255,255,0.03)",
-                borderRadius: "8px",
-                border: "1px solid var(--border-line)",
-              }}
-            >
-              <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
-                <div style={{ fontSize: "12px", color: "var(--text-muted)" }}>
+                <p className="repair-detail__customer">
+                  Cliente: <strong>{selectedTicket.customer_name}</strong> (
+                  {selectedTicket.customer_phone || "sin teléfono registrado"})
+                </p>
+                <p className="repair-detail__tracking">
                   Código de seguimiento web:{" "}
-                  <strong
-                    style={{
-                      fontFamily: "monospace",
-                      fontSize: "14px",
-                      color: "var(--accent-mint)",
-                      letterSpacing: "0.04em",
-                    }}
-                  >
-                    {selectedTicket.public_tracking_code}
-                  </strong>
-                </div>
-                <div style={{ fontSize: "12px", color: "var(--text-muted)" }}>
-                  El cliente verá en <code style={{ fontSize: "11px" }}>/seguimiento</code>:{" "}
+                  <strong className="repair-detail__tracking-code">{selectedTicket.public_tracking_code}</strong>
+                </p>
+                <p className="repair-detail__tracking">
+                  El cliente verá en <code>/seguimiento</code>:{" "}
                   <span
                     className={
                       selectedTicket.status_public_stage
@@ -1231,22 +1186,167 @@ export const RepairsWorkspace: React.FC<RepairsWorkspaceProps> = ({
                         )
                       : "Sin etapa pública"}
                   </span>
-                </div>
+                </p>
               </div>
-              <RepairPrintActions orderId={selectedTicket.id} />
+              <div className="repair-detail__actions">
+                <RepairPrintActions orderId={selectedTicket.id}>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    disabled={!onCreateQuote || !quotesVisible || !hasPermission("quotes.manage") ||
+                      !hasPermission("quotes.view") || ticketClosed}
+                    title={!onCreateQuote || !quotesVisible ? "El módulo Presupuestos no está disponible en esta vista." :
+                      !hasPermission("quotes.view") ? "Necesitás el permiso Ver presupuestos." :
+                      !hasPermission("quotes.manage") ? "Necesitás el permiso Gestionar presupuestos." :
+                      ticketClosed ? "La orden está cerrada o finalizada." : undefined}
+                    onClick={() => onCreateQuote?.(selectedTicket.id)}
+                  >
+                    <FileText size={16} aria-hidden="true" /> Crear presupuesto
+                  </button>
+                </RepairPrintActions>
+              </div>
+            </header>
+
+            <div className="repair-detail__grid">
+              <div className="repair-detail__main">
+            {/* Status Workflow Action Bar */}
+            {!selectedTicket.delivery_id && (
+              <div className="repair-detail__flow">
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <div>
+                    <div style={{ fontWeight: 600, fontSize: "13px", color: "var(--accent-mint)" }}>
+                      Acciones de Transición de Ciclo
+                    </div>
+                    <div style={{ fontSize: "12px", color: "var(--text-muted)" }}>
+                      {availableTransitions.length > 0
+                        ? "Seleccioná el próximo paso según protocolo de taller:"
+                        : "No hay transiciones automáticas pendientes."}
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", gap: "8px" }}>
+                    {availableTransitions.map((tr) => (
+                      <button
+                        key={tr.id}
+                        type="button"
+                        className="btn-primary"
+                        style={{ padding: "6px 14px", fontSize: "12px" }}
+                        onClick={() => requestTransition(tr)}
+                      >
+                        Avanzar a {formatRepairStatus(tr.to_status_name, tr.to_status_code)}
+                      </button>
+                    ))}
+                    {selectedTicket.status_code === "ready" && !selectedTicket.delivery_id && (
+                      <button
+                        type="button"
+                        className="btn-primary"
+                        onClick={() => setIsDeliveryModalOpen(true)}
+                      >
+                        <CheckCircle size={14} /> Entregar al Cliente
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      style={{ padding: "6px 12px", fontSize: "12px" }}
+                      onClick={() => openQcModal(selectedTicket)}
+                    >
+                      <ClipboardCheck size={14} />{" "}
+                      {selectedTicket.qc_passed ? "Reinspeccionar equipo" : "Iniciar control final"}
+                    </button>
+                  </div>
+                </div>
+
+                {/* QC Warning if not passed */}
+                {!selectedTicket.qc_passed && (
+                  <div
+                    style={{
+                      marginTop: "10px",
+                      fontSize: "12px",
+                      color: "var(--amber-text)",
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "6px",
+                    }}
+                  >
+                    <AlertCircle size={14} />
+                    <span>
+                      Control de Calidad: El equipo aún no tiene una prueba final aprobada para habilitar
+                      retiro.
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Tab navigation inside ticket */}
+            <div className="flow-detail-tabs" role="tablist" aria-label="Detalle de la reparación">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={detailTab === "info"}
+                className={`flow-detail-tab ${detailTab === "info" ? "active" : ""}`}
+                onClick={() => setDetailTab("info")}
+              >
+                Información de Ingreso
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={detailTab === "parts"}
+                className={`flow-detail-tab ${detailTab === "parts" ? "active" : ""}`}
+                onClick={() => setDetailTab("parts")}
+              >
+                Repuestos & Stock ({ticketParts.length})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={detailTab === "history"}
+                className={`flow-detail-tab ${detailTab === "history" ? "active" : ""}`}
+                onClick={() => setDetailTab("history")}
+              >
+                Historial de Trazabilidad ({ticketEvents.length})
+              </button>
             </div>
-            <section
-              aria-label="Notas de reparación"
-              style={{
-                display: "flex",
-                flexDirection: "column",
-                gap: "10px",
-                padding: "12px 16px",
-                background: "rgba(255,255,255,0.03)",
-                borderRadius: "8px",
-                border: "1px solid var(--border-line)",
-              }}
-            >
+
+                {detailTab === "info" && (
+                  <>
+                    <section className="repair-block" aria-label="Datos de ingreso">
+                      <h3 className="repair-block__title">Datos de ingreso</h3>
+                      <div className="repair-fields">
+                        <div className="repair-field repair-field--wide">
+                          <span className="repair-label">Falla reportada</span>
+                          <p className="repair-field__value repair-field__value--strong">
+                            {selectedTicket.reported_fault}
+                          </p>
+                        </div>
+                        <div className="repair-field">
+                          <span className="repair-label">Condición frecuente / estética</span>
+                          <p className="repair-field__value">{selectedTicket.intake_condition || "Sin detalles"}</p>
+                        </div>
+                        <div className="repair-field">
+                          <span className="repair-label">Daño físico visible</span>
+                          <p className="repair-field__value">{selectedTicket.intake_damage || "Ninguno declarado"}</p>
+                        </div>
+                        <div className="repair-field repair-field--wide">
+                          <span className="repair-label">Accesorios recibidos</span>
+                          <p className="repair-field__value">
+                            {Array.isArray(selectedTicket.intake_accessories) &&
+                            selectedTicket.intake_accessories.length > 0
+                              ? selectedTicket.intake_accessories.join(", ")
+                              : "Sin accesorios"}
+                          </p>
+                        </div>
+                      </div>
+                    </section>
+                    <RepairIntakeDetails
+                      key={selectedTicket.id}
+                      order={selectedTicket}
+                      canManage={hasPermission("repairs.manage")}
+                      canViewCredentials={hasPermission("repairs.view_credentials")}
+                      closed={ticketClosed}
+                    />
+            <section className="repair-block" aria-label="Notas de reparación">
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                 <h3 style={{ margin: 0, fontSize: "14px", fontWeight: 700 }}>
                   Notas de taller y seguimiento ({ticketNotes.length})
@@ -1367,202 +1467,8 @@ export const RepairsWorkspace: React.FC<RepairsWorkspaceProps> = ({
                 </form>
               )}
             </section>
-            {/* Status Workflow Action Bar */}
-            {!selectedTicket.delivery_id && (
-              <div
-                style={{
-                  padding: "16px",
-                  background: "rgba(0, 168, 232, 0.05)",
-                  borderRadius: "8px",
-                  border: "1px solid rgba(0, 168, 232, 0.2)",
-                }}
-              >
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <div>
-                    <div style={{ fontWeight: 600, fontSize: "13px", color: "var(--accent-mint)" }}>
-                      Acciones de Transición de Ciclo
-                    </div>
-                    <div style={{ fontSize: "12px", color: "var(--text-muted)" }}>
-                      {availableTransitions.length > 0
-                        ? "Seleccioná el próximo paso según protocolo de taller:"
-                        : "No hay transiciones automáticas pendientes."}
-                    </div>
-                  </div>
-                  <div style={{ display: "flex", gap: "8px" }}>
-                    {availableTransitions.map((tr) => (
-                      <button
-                        key={tr.id}
-                        type="button"
-                        className="btn-primary"
-                        style={{ padding: "6px 14px", fontSize: "12px" }}
-                        onClick={() => requestTransition(tr)}
-                      >
-                        Avanzar a {formatRepairStatus(tr.to_status_name, tr.to_status_code)}
-                      </button>
-                    ))}
-                    {selectedTicket.status_code === "ready" && !selectedTicket.delivery_id && (
-                      <button
-                        type="button"
-                        className="btn-primary"
-                        onClick={() => setIsDeliveryModalOpen(true)}
-                      >
-                        <CheckCircle size={14} /> Entregar al Cliente
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="btn-ghost"
-                      style={{ padding: "6px 12px", fontSize: "12px" }}
-                      onClick={() => openQcModal(selectedTicket)}
-                    >
-                      <ClipboardCheck size={14} />{" "}
-                      {selectedTicket.qc_passed ? "Reinspeccionar equipo" : "Iniciar control final"}
-                    </button>
-                  </div>
-                </div>
-
-                {/* QC Warning if not passed */}
-                {!selectedTicket.qc_passed && (
-                  <div
-                    style={{
-                      marginTop: "10px",
-                      fontSize: "12px",
-                      color: "var(--amber-text)",
-                      display: "flex",
-                      alignItems: "center",
-                      gap: "6px",
-                    }}
-                  >
-                    <AlertCircle size={14} />
-                    <span>
-                      Control de Calidad: El equipo aún no tiene una prueba final aprobada para habilitar
-                      retiro.
-                    </span>
-                  </div>
+                  </>
                 )}
-              </div>
-            )}
-
-            {/* Tab navigation inside ticket */}
-            <div className="flow-detail-tabs" role="tablist" aria-label="Detalle de la reparación">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={detailTab === "info"}
-                className={`flow-detail-tab ${detailTab === "info" ? "active" : ""}`}
-                onClick={() => setDetailTab("info")}
-              >
-                Información de Ingreso
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={detailTab === "parts"}
-                className={`flow-detail-tab ${detailTab === "parts" ? "active" : ""}`}
-                onClick={() => setDetailTab("parts")}
-              >
-                Repuestos & Stock ({ticketParts.length})
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={detailTab === "history"}
-                className={`flow-detail-tab ${detailTab === "history" ? "active" : ""}`}
-                onClick={() => setDetailTab("history")}
-              >
-                Historial de Trazabilidad ({ticketEvents.length})
-              </button>
-            </div>
-
-            {/* TAB CONTENT: INFO */}
-            {detailTab === "info" && (
-              <RepairWorkshopPanel
-                key={selectedTicket.id}
-                order={selectedTicket}
-                canManage={hasPermission("repairs.manage")}
-                canViewCredentials={hasPermission("repairs.view_credentials")}
-                onChanged={() => {
-                  void fetchRepairsData().then((items) => {
-                    const updated = items?.find((item) => item.id === selectedTicket.id);
-                    if (updated) setSelectedTicket(updated);
-                  });
-                }}
-              />
-            )}
-            {detailTab === "info" && (
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "16px", fontSize: "13px" }}>
-                <div>
-                  <div style={{ color: "var(--text-muted)", marginBottom: "2px" }}>Falla Reportada:</div>
-                  <div
-                    style={{
-                      fontWeight: 600,
-                      padding: "8px",
-                      background: "rgba(255,255,255,0.02)",
-                      borderRadius: "4px",
-                    }}
-                  >
-                    {selectedTicket.reported_fault}
-                  </div>
-                </div>
-                <div>
-                  <div style={{ color: "var(--text-muted)", marginBottom: "2px" }}>
-                    Condición Frecuente / Estética:
-                  </div>
-                  <div
-                    style={{
-                      fontWeight: 600,
-                      padding: "8px",
-                      background: "rgba(255,255,255,0.02)",
-                      borderRadius: "4px",
-                    }}
-                  >
-                    {selectedTicket.intake_condition || "Sin detalles"}
-                  </div>
-                </div>
-                <div>
-                  <div style={{ color: "var(--text-muted)", marginBottom: "2px" }}>Daño Físico Visible:</div>
-                  <div style={{ padding: "8px", background: "rgba(255,255,255,0.02)", borderRadius: "4px" }}>
-                    {selectedTicket.intake_damage || "Ninguno declarado"}
-                  </div>
-                </div>
-                <div>
-                  <div style={{ color: "var(--text-muted)", marginBottom: "2px" }}>Accesorios Recibidos:</div>
-                  <div style={{ padding: "8px", background: "rgba(255,255,255,0.02)", borderRadius: "4px" }}>
-                    {Array.isArray(selectedTicket.intake_accessories) &&
-                    selectedTicket.intake_accessories.length > 0
-                      ? selectedTicket.intake_accessories.join(", ")
-                      : "Sin accesorios"}
-                  </div>
-                </div>
-                {selectedTicket.delivery_id && (
-                  <div
-                    style={{
-                      gridColumn: "span 2",
-                      padding: "12px",
-                      background: "rgba(16, 185, 129, 0.1)",
-                      borderRadius: "6px",
-                      border: "1px solid rgba(16, 185, 129, 0.3)",
-                    }}
-                  >
-                    <div style={{ fontWeight: 600, color: "var(--emerald-text)" }}>
-                      Equipo Entregado Formalmente
-                    </div>
-                    <div style={{ fontSize: "12px", marginTop: "4px" }}>
-                      Retirado por <strong>{selectedTicket.recipient_name}</strong> el{" "}
-                      {formatDateTime(selectedTicket.delivered_at || "")}.
-                      {selectedTicket.warranty_id && (
-                        <span>
-                          {" "}
-                          Póliza de Garantía activa hasta el{" "}
-                          <strong>{formatDate(selectedTicket.warranty_ends_at || "")}</strong>.
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
             {/* TAB CONTENT: PARTS */}
             {detailTab === "parts" && (
               <div>
@@ -1660,20 +1566,52 @@ export const RepairsWorkspace: React.FC<RepairsWorkspaceProps> = ({
               </div>
             )}
 
-            <section aria-label="Trabajos y cobros">
-              <h3 style={{ margin: "0 0 10px", fontSize: "14px", fontWeight: 700 }}>Trabajos y cobros</h3>
-              <div className="flow-tabs-nav">
-                {canRecordLabor && (
-                  <button type="button" className="btn-primary" onClick={() => setIsLaborModalOpen(true)}>
-                    <BriefcaseBusiness size={16} /> Registrar trabajo
-                  </button>
-                )}
-                {canRecordPayment && (
-                  <button type="button" className="btn-primary" onClick={() => setIsPaymentModalOpen(true)}>
-                    <Banknote size={16} /> Registrar cobro o seña
-                  </button>
-                )}
+            {/* TAB CONTENT: HISTORY */}
+            {detailTab === "history" &&
+              (loadingEvents ? (
+                <p>Cargando historial…</p>
+              ) : (
+                <RepairTimeline
+                  orderId={selectedTicket.id}
+                  states={ticketEvents}
+                  notes={ticketNotes}
+                  payments={ticketPayments}
+                  parts={ticketParts}
+                />
+              ))}
               </div>
+
+              <aside className="repair-detail__side">
+                <section className="repair-side-card" aria-label="Trabajos y cobros">
+                  <h3 className="repair-side-card__title">Trabajos y cobros</h3>
+                  <dl className="repair-totals">
+                    <div>
+                      <dt>Trabajos</dt>
+                      <dd>{formatCurrency(laborTotal)}</dd>
+                    </div>
+                    <div>
+                      <dt>Cobrado</dt>
+                      <dd>{formatCurrency(paidTotal)}</dd>
+                    </div>
+                    <div className={`repair-totals__balance${balance > 0 ? " is-due" : ""}`}>
+                      <dt>{balance < 0 ? "Saldo a favor" : "Saldo"}</dt>
+                      <dd>{formatCurrency(Math.abs(balance))}</dd>
+                    </div>
+                  </dl>
+                  {(canRecordLabor || canRecordPayment) && (
+                    <div className="repair-side-card__actions">
+                      {canRecordLabor && (
+                        <button type="button" className="btn-secondary" onClick={() => setIsLaborModalOpen(true)}>
+                          <BriefcaseBusiness size={16} /> Registrar trabajo
+                        </button>
+                      )}
+                      {canRecordPayment && (
+                        <button type="button" className="btn-primary" onClick={() => setIsPaymentModalOpen(true)}>
+                          <Banknote size={16} /> Registrar cobro o seña
+                        </button>
+                      )}
+                    </div>
+                  )}
               {loadingWork ? (
                 <p role="status" style={{ fontSize: "13px", color: "var(--text-muted)", margin: "10px 0 0" }}>
                   Cargando movimientos…
@@ -1749,7 +1687,7 @@ export const RepairsWorkspace: React.FC<RepairsWorkspaceProps> = ({
                   </table>
                 </div>
               )}
-            </section>
+                </section>
             <ConfirmDialog
               isOpen={paymentToReverse !== null}
               title="Revertir cobro"
@@ -1768,19 +1706,44 @@ export const RepairsWorkspace: React.FC<RepairsWorkspaceProps> = ({
               }}
             />
 
-            {/* TAB CONTENT: HISTORY */}
-            {detailTab === "history" &&
-              (loadingEvents ? (
-                <p>Cargando historial…</p>
-              ) : (
-                <RepairTimeline
-                  orderId={selectedTicket.id}
-                  states={ticketEvents}
-                  notes={ticketNotes}
-                  payments={ticketPayments}
-                  parts={ticketParts}
+                <RepairAssignmentCard
+                  key={`assignment-${selectedTicket.id}`}
+                  order={selectedTicket}
+                  canManage={hasPermission("repairs.manage")}
+                  onChanged={() => {
+                    void fetchRepairsData().then((items) => {
+                      const updated = items?.find((item) => item.id === selectedTicket.id);
+                      if (updated) setSelectedTicket(updated);
+                    });
+                  }}
                 />
-              ))}
+
+                <section className="repair-side-card" aria-label="Entrega y garantía">
+                  <h3 className="repair-side-card__title">Entrega y garantía</h3>
+                  {selectedTicket.delivery_id ? (
+                    <div className="repair-delivery repair-delivery--done">
+                      <strong>Equipo entregado formalmente</strong>
+                      <p>
+                        Retirado por <strong>{selectedTicket.recipient_name}</strong> el{" "}
+                        {formatDateTime(selectedTicket.delivered_at || "")}.
+                      </p>
+                      <p>
+                        {selectedTicket.warranty_id ? (
+                          <>
+                            Póliza de garantía activa hasta el{" "}
+                            <strong>{formatDate(selectedTicket.warranty_ends_at || "")}</strong>.
+                          </>
+                        ) : (
+                          "Sin garantía asociada."
+                        )}
+                      </p>
+                    </div>
+                  ) : (
+                    <p className="repair-muted">Pendiente de entrega. La garantía se genera al entregar el equipo.</p>
+                  )}
+                </section>
+              </aside>
+            </div>
           </div>
         </Modal>
       )}

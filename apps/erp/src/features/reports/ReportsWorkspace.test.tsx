@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import "@testing-library/jest-dom/vitest";
 import { ErpAuthContext, type ErpAuthContextValue } from "../../auth/ErpAuthContext";
 import type { ReportData, ReportId } from "./api";
+import { buildChartModel, formatChartValue } from "./chartModel";
 import { REPORT_METADATA } from "./metadata";
 import { ReportsWorkspace } from "./ReportsWorkspace";
 
@@ -224,15 +225,84 @@ describe("Comparativo mensual", () => {
       revenue: 1000,
     }));
     rows.push({ month: "2026-01", category: "Dos", units: 2, revenue: 2000 });
-    mocks.rpc.mockResolvedValue({
-      data: { kpis: { units: 14, revenue: 14000 }, rows, totals: { units: 14, revenue: 14000 } },
-      error: null,
-    });
+    const data = { kpis: { units: 14, revenue: 14000 }, rows, totals: { units: 14, revenue: 14000 } };
+    mocks.rpc.mockResolvedValue({ data, error: null });
     const client = createClient();
     render(<QueryClientProvider client={client}><ReportsWorkspace /></QueryClientProvider>);
     fireEvent.click(screen.getByRole("button", { name: "Comparativo mensual" }));
-    const chart = await screen.findByRole("img", { name: "Gráfico de Facturación" });
-    expect(chart.querySelectorAll("rect")).toHaveLength(12);
+    expect(await screen.findByRole("img", { name: "Gráfico de Facturación" })).toBeInTheDocument();
+    const result = buildChartModel("monthly_comparison", data);
+    if (result.kind !== "chart") throw new Error("Se esperaba un gráfico");
+    expect(result.model.points).toHaveLength(12);
+    expect(result.model.points[0]).toMatchObject({ label: "ene 26", fullLabel: "enero de 2026", value: 3000 });
+    client.clear();
+  });
+});
+
+describe("Gráficos (modelo de datos)", () => {
+  it("agrupa ventas por día con fechas en español y moneda ARS", () => {
+    const result = buildChartModel("sales", {
+      kpis: {},
+      rows: [
+        { day: "2026-11-29", revenue: 100 }, { day: "2026-11-28", revenue: 50 }, { day: "2026-11-29", revenue: 25 },
+      ],
+      totals: {},
+    });
+    if (result.kind !== "chart") throw new Error("Se esperaba un gráfico");
+    expect(result.model.points.map((point) => [point.label, point.value])).toEqual([["28 nov", 50], ["29 nov", 125]]);
+    expect(result.model.points[1].fullLabel).toBe("29 de noviembre de 2026");
+    expect(formatChartValue(result.model, 125)).toMatch(/ARS\s+125,00/);
+  });
+
+  it("no mezcla monedas en Cajas y grafica componentes del Estado de resultados", () => {
+    expect(buildChartModel("cash_flow", {
+      kpis: {},
+      rows: [{ currency: "ARS", income: 1 }, { currency: "USD", income: 2 }],
+      totals: {},
+    }).kind).toBe("mixed-currency");
+    const result = buildChartModel("income_statement", SCRAMBLED_FIXTURES.income_statement.data);
+    if (result.kind !== "chart") throw new Error("Se esperaba un gráfico");
+    expect(result.model.points.map((point) => point.label)).toContain("Resultado");
+  });
+
+  it("no grafica sin filas ni en informes sin serie", () => {
+    expect(buildChartModel("sales", { kpis: {}, rows: [], totals: {} }).kind).toBe("none");
+    expect(buildChartModel("birthdays", SCRAMBLED_FIXTURES.birthdays.data).kind).toBe("none");
+  });
+});
+
+describe("Estados de carga, vacío y error", () => {
+  it("muestra el estado vacío con ícono y texto cuando no hay filas", async () => {
+    mockOptions();
+    mocks.rpc.mockResolvedValue({ data: { kpis: {}, rows: [], totals: {} }, error: null });
+    const client = createClient();
+    render(<QueryClientProvider client={client}><ReportsWorkspace /></QueryClientProvider>);
+    expect(await screen.findByText("No hay datos para los filtros seleccionados.")).toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    client.clear();
+  });
+
+  it("muestra el error con botón de reintento y vuelve a consultar", async () => {
+    mockOptions();
+    mocks.rpc.mockResolvedValueOnce({ data: null, error: new Error("boom") });
+    const client = createClient();
+    render(<QueryClientProvider client={client}><ReportsWorkspace /></QueryClientProvider>);
+    expect(await screen.findByText("No se pudo cargar el informe")).toBeInTheDocument();
+    mocks.rpc.mockResolvedValue({ data: SCRAMBLED_FIXTURES.sales.data, error: null });
+    fireEvent.click(screen.getByRole("button", { name: "Reintentar" }));
+    expect(await screen.findByRole("table")).toBeInTheDocument();
+    client.clear();
+  });
+
+  it("muestra carga mientras consulta y avisa si el rango es inválido", async () => {
+    mockOptions();
+    mocks.rpc.mockReturnValue(new Promise(() => undefined));
+    const client = createClient();
+    render(<QueryClientProvider client={client}><ReportsWorkspace /></QueryClientProvider>);
+    expect(await screen.findByText("Cargando informe…")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Desde"), { target: { value: "2099-01-01" } });
+    expect(await screen.findByText("La fecha inicial debe ser anterior a la final.")).toBeInTheDocument();
+    expect(screen.getByText("Rango de fechas inválido")).toBeInTheDocument();
     client.clear();
   });
 });
@@ -327,9 +397,13 @@ describe("Informes (orden de columnas, formato y filtros para los 15 informes)",
       expect(table.querySelectorAll("tfoot td")).toHaveLength(expectedHeaders.length);
     }
 
-    if (meta.chartKey) {
+    if (id === "cash") {
+      expect(screen.queryByRole("img", { name: /Gráfico/ })).not.toBeInTheDocument();
+      expect(screen.getByText(/se omite el gráfico/)).toBeInTheDocument();
+    } else if (meta.chartKey) {
       const chartLabel = meta.columns.find((col) => col.key === meta.chartKey)?.label ?? "";
-      expect(screen.getByRole("img", { name: `Gráfico de ${chartLabel}` })).toBeInTheDocument();
+      const chartTitle = ["income_statement", "cash_flow", "cash"].includes(id) ? "Composición" : chartLabel;
+      expect(screen.getByRole("img", { name: `Gráfico de ${chartTitle}` })).toBeInTheDocument();
     } else {
       expect(screen.queryByRole("img", { name: /Gráfico/ })).not.toBeInTheDocument();
     }

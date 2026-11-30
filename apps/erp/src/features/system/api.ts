@@ -47,6 +47,37 @@ export const listBranches = async (): Promise<SystemBranch[]> => {
   }));
 };
 
+export type SystemLocationKind =
+  | "store"
+  | "warehouse"
+  | "workshop"
+  | "repair_reserve"
+  | "web_reserve"
+  | "warranty"
+  | "transit"
+  | "quarantine"
+  | "other";
+
+export interface SystemLocation {
+  id: string;
+  branch_id: string;
+  code: string;
+  name: string;
+  kind: SystemLocationKind;
+  allows_sale: boolean;
+  contributes_to_web_stock: boolean;
+  is_active: boolean;
+}
+
+export const listLocations = async (): Promise<SystemLocation[]> => {
+  const { data, error } = await client()
+    .from("locations")
+    .select("id, branch_id, code, name, kind, allows_sale, contributes_to_web_stock, is_active")
+    .order("name", { ascending: true });
+  if (error) throw new Error(mensajeError("No se pudieron leer las ubicaciones", error.message));
+  return data ?? [];
+};
+
 export async function saveSetupBranch(
   organizationId: string,
   branchId: string | null,

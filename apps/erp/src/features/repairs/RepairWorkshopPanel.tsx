@@ -14,16 +14,15 @@ import {
 } from "./api";
 import { RepairCredentialsReveal } from "./RepairCredentialsReveal";
 import { RepairPhotoGallery } from "./RepairPhotoGallery";
+import "./repairDetail.css";
 
-export function RepairWorkshopPanel({
+export function RepairAssignmentCard({
   order,
   canManage,
-  canViewCredentials,
   onChanged,
 }: {
   order: RepairOrderOverview;
   canManage: boolean;
-  canViewCredentials: boolean;
   onChanged: () => void;
 }) {
   const [technicians, setTechnicians] = useState<Array<{ id: string; display_name: string }>>([]);
@@ -31,37 +30,25 @@ export function RepairWorkshopPanel({
   const [due, setDue] = useState("");
   const [reason, setReason] = useState("");
   const [editing, setEditing] = useState<"assignment" | "due" | null>(null);
-  const [run, setRun] = useState<TestRunRecord | null>(null);
-  const [template, setTemplate] = useState<TestTemplateVersion | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
     setProfile(order.assigned_profile_id ?? "");
-    void Promise.all([listAssignableTechnicians(), listRepairTestRuns(order.id)])
-      .then(async ([people, runs]) => {
-        const lastRun = runs.find((item) => item.kind === "intake") ?? null;
-        const savedTemplate = lastRun
-          ? await getRepairTestTemplateVersion(lastRun.template_version_id)
-          : null;
+    void listAssignableTechnicians()
+      .then((people) => {
         if (!active) return;
         setTechnicians(people);
-        setRun(lastRun);
-        setTemplate(savedTemplate);
         setError(null);
       })
       .catch((cause) => {
         if (active) setError(toUserMessage(cause, "No se pudo cargar el detalle del taller."));
-      })
-      .finally(() => {
-        if (active) setLoading(false);
       });
     return () => {
       active = false;
     };
-  }, [order.id, order.equipment_type, order.assigned_profile_id]);
+  }, [order.id, order.assigned_profile_id]);
 
   const save = async (remove = false) => {
     if (!reason.trim()) {
@@ -88,92 +75,138 @@ export function RepairWorkshopPanel({
   };
 
   return (
-    <section className="repair-workshop" aria-label="Datos del taller">
-      <div className="flow-card repair-detail-card">
-        <h3 className="repair-detail-card__title">Datos del taller</h3>
-        <div className="repair-workshop__facts">
-          <div>
-            <span className="repair-muted">Técnico</span>
-            <strong>{order.assigned_name || "Sin asignar"}</strong>
-            {canManage && (
-              <button type="button" className="btn-ghost" onClick={() => setEditing("assignment")}>
-                Cambiar técnico
-              </button>
-            )}
-          </div>
-          <div>
-            <span className="repair-muted">Fecha prometida</span>
-            <strong>{order.due_at ? formatDateTime(order.due_at) : "Sin fecha"}</strong>
-            {canManage && (
-              <button type="button" className="btn-ghost" onClick={() => setEditing("due")}>
-                Cambiar o quitar fecha
-              </button>
-            )}
-          </div>
+    <section className="repair-side-card" aria-label="Datos del taller">
+      <h3 className="repair-side-card__title">Datos del taller</h3>
+      <div className="repair-workshop__facts">
+        <div>
+          <span className="repair-label">Técnico</span>
+          <strong>{order.assigned_name || "Sin asignar"}</strong>
+          {canManage && (
+            <button type="button" className="btn-ghost" onClick={() => setEditing("assignment")}>
+              Cambiar técnico
+            </button>
+          )}
         </div>
-        {editing && (
-          <div className="repair-workshop__edit">
-            {editing === "assignment" ? (
-              <label>
-                Técnico
-                <select
-                  className="erp-form-input"
-                  value={profile}
-                  onChange={(event) => setProfile(event.target.value)}
-                >
-                  <option value="">Sin asignar</option>
-                  {technicians.map((person) => (
-                    <option value={person.id} key={person.id}>
-                      {person.display_name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ) : (
-              <label>
-                Fecha prometida
-                <input
-                  className="erp-form-input"
-                  type="datetime-local"
-                  value={due}
-                  onChange={(event) => setDue(event.target.value)}
-                />
-              </label>
-            )}
+        <div>
+          <span className="repair-label">Fecha prometida</span>
+          <strong>{order.due_at ? formatDateTime(order.due_at) : "Sin fecha"}</strong>
+          {canManage && (
+            <button type="button" className="btn-ghost" onClick={() => setEditing("due")}>
+              Cambiar o quitar fecha
+            </button>
+          )}
+        </div>
+      </div>
+      {editing && (
+        <div className="repair-workshop__edit">
+          {editing === "assignment" ? (
             <label>
-              Motivo
+              Técnico
+              <select
+                className="erp-form-input"
+                value={profile}
+                onChange={(event) => setProfile(event.target.value)}
+              >
+                <option value="">Sin asignar</option>
+                {technicians.map((person) => (
+                  <option value={person.id} key={person.id}>
+                    {person.display_name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <label>
+              Fecha prometida
               <input
                 className="erp-form-input"
-                value={reason}
-                onChange={(event) => setReason(event.target.value)}
+                type="datetime-local"
+                value={due}
+                onChange={(event) => setDue(event.target.value)}
               />
             </label>
-            <div className="repair-workshop__actions">
-              <button type="button" className="btn-primary" disabled={loading} onClick={() => void save()}>
-                Guardar
+          )}
+          <label>
+            Motivo
+            <input
+              className="erp-form-input"
+              value={reason}
+              onChange={(event) => setReason(event.target.value)}
+            />
+          </label>
+          <div className="repair-workshop__actions">
+            <button type="button" className="btn-primary" disabled={loading} onClick={() => void save()}>
+              Guardar
+            </button>
+            {editing === "due" && (
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={loading}
+                onClick={() => void save(true)}
+              >
+                Quitar fecha
               </button>
-              {editing === "due" && (
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  disabled={loading}
-                  onClick={() => void save(true)}
-                >
-                  Quitar fecha
-                </button>
-              )}
-              <button type="button" className="btn-ghost" onClick={() => setEditing(null)}>
-                Cancelar
-              </button>
-            </div>
+            )}
+            <button type="button" className="btn-ghost" onClick={() => setEditing(null)}>
+              Cancelar
+            </button>
           </div>
-        )}
-        <FormError message={error} />
-      </div>
-      {order.has_credentials && <RepairCredentialsReveal orderId={order.id} allowed={canViewCredentials} />}
-      <RepairPhotoGallery orderId={order.id} canEdit={canManage} />
-      <div className="flow-card repair-detail-card">
-        <h3 className="repair-detail-card__title">Checklist de ingreso</h3>
+        </div>
+      )}
+      <FormError message={error} />
+    </section>
+  );
+}
+
+export function RepairIntakeDetails({
+  order,
+  canManage,
+  canViewCredentials,
+  closed,
+}: {
+  order: RepairOrderOverview;
+  canManage: boolean;
+  canViewCredentials: boolean;
+  closed: boolean;
+}) {
+  const [run, setRun] = useState<TestRunRecord | null>(null);
+  const [template, setTemplate] = useState<TestTemplateVersion | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    void listRepairTestRuns(order.id)
+      .then(async (runs) => {
+        const lastRun = runs.find((item) => item.kind === "intake") ?? null;
+        const savedTemplate = lastRun
+          ? await getRepairTestTemplateVersion(lastRun.template_version_id)
+          : null;
+        if (!active) return;
+        setRun(lastRun);
+        setTemplate(savedTemplate);
+        setLoadError(null);
+      })
+      .catch((cause) => {
+        if (!active) return;
+        setRun(null);
+        setTemplate(null);
+        setLoadError(toUserMessage(cause, "No se pudo cargar el detalle del taller."));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [order.id, order.equipment_type]);
+
+  return (
+    <>
+      <section className="repair-block" aria-label="Checklist de ingreso">
+        <h3 className="repair-block__title">Checklist de ingreso</h3>
         {loading ? (
           <p className="repair-muted">Cargando checklist…</p>
         ) : run ? (
@@ -194,7 +227,10 @@ export function RepairWorkshopPanel({
               : "Sin checklist registrado."}
           </p>
         )}
-      </div>
-    </section>
+        <FormError message={loadError} />
+      </section>
+      {order.has_credentials && <RepairCredentialsReveal orderId={order.id} allowed={canViewCredentials} />}
+      <RepairPhotoGallery orderId={order.id} canEdit={canManage} closed={closed} />
+    </>
   );
 }

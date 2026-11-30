@@ -1,0 +1,215 @@
+.reset-panel__header {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.reset-panel__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  inline-size: 38px;
+  block-size: 38px;
+  border-radius: 10px;
+  color: var(--rose-text);
+  background: color-mix(in srgb, var(--rose-text) 14%, transparent);
+}
+
+.reset-panel__warning {
+  margin: 0 0 16px;
+  padding: 10px 14px;
+  border-inline-start: 3px solid var(--rose-accent);
+  border-radius: var(--radius-input);
+  background: color-mix(in srgb, var(--rose-accent) 8%, transparent);
+  font-size: 14px;
+}
+
+.reset-panel__columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 18px;
+}
+
+.reset-panel__column {
+  padding: 14px 16px;
+  border: 1px solid var(--brand-border, rgba(226, 232, 240, 0.9));
+  border-radius: var(--radius-input);
+  background: var(--surface-card);
+}
+
+.reset-panel__column h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 10px;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.reset-panel__column--delete h3 { color: var(--rose-text); }
+.reset-panel__column--keep h3 { color: var(--emerald-text); }
+
+.reset-panel__column ul {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13.5px;
+}
+
+.reset-panel__column li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.reset-panel__column li svg {
+  flex: none;
+  margin-top: 3px;
+}
+
+.reset-panel__column--delete li svg { color: var(--rose-text); }
+.reset-panel__column--keep li svg { color: var(--emerald-text); }
+
+.reset-panel__block {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--brand-border, rgba(226, 232, 240, 0.9));
+}
+
+.reset-panel__row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.reset-panel__row p { margin: 0; }
+
+.reset-panel__subtitle {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.reset-panel__confirm {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.reset-panel__confirm p { margin: 0; }
+
+.reset-panel__steps {
+  display: grid;
+  gap: 14px;
+  margin: 0;
+  padding: 16px 0 0;
+  border: 0;
+  border-top: 1px solid var(--brand-border, rgba(226, 232, 240, 0.9));
+}
+
+.reset-panel__steps legend {
+  padding-inline-end: 8px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--rose-text);
+}
+
+.reset-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.reset-step__number {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  inline-size: 26px;
+  block-size: 26px;
+  border-radius: 50%;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--rose-text);
+  background: color-mix(in srgb, var(--rose-text) 14%, transparent);
+}
+
+.reset-step__body {
+  display: grid;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  max-width: 40rem;
+}
+
+.reset-step__body label {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.reset-step__error {
+  font-size: 12.5px;
+  color: var(--rose-text);
+}
+
+.reset-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+}
+
+.reset-check input {
+  inline-size: 18px;
+  block-size: 18px;
+  margin: 0;
+  accent-color: var(--rose-accent);
+  cursor: pointer;
+}
+
+.reset-phrase {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.reset-phrase code {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  user-select: all;
+  border: 1px dashed color-mix(in srgb, var(--rose-text) 45%, transparent);
+  border-radius: var(--radius-input);
+  background: color-mix(in srgb, var(--rose-text) 6%, transparent);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.reset-panel details summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+@media (max-width: 1100px) {
+  .reset-panel__columns {
+    grid-template-columns: 1fr;
+  }
+
+  .reset-panel .flow-table-wrapper {
+    overflow-x: auto;
+  }
+}

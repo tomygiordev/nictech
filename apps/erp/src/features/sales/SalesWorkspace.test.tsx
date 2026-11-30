@@ -30,7 +30,7 @@ describe("Ventas", () => {
     rpc.mockReset().mockResolvedValue({ data: { rows: [], total_count: 0 }, error: null });
     render(<SalesWorkspace />);
     await screen.findByText(/No hay ventas/);
-    fireEvent.change(screen.getByLabelText("Origen"), { target: { value: "reparacion" } });
+    fireEvent.click(within(screen.getByRole("group", { name: "Origen" })).getByRole("button", { name: "Reparación" }));
     await waitFor(() => expect(rpc).toHaveBeenLastCalledWith("list_commercial_sales", expect.objectContaining({
       p_origin: "reparacion", p_page: 1,
     })));
@@ -96,8 +96,10 @@ describe("Ventas", () => {
     }));
     render(<SalesWorkspace />);
     fireEvent.click(await screen.findByRole("button", { name: "Ver detalle" }));
-    expect(await screen.findByText(/Cliente: Ana/)).toBeInTheDocument();
-    expect(screen.getByText(/Comprobante: NF-1/)).toBeInTheDocument();
+    const dialogDetail = within(await screen.findByRole("dialog", { name: "Detalle de venta" }));
+    expect(await dialogDetail.findByText("Cliente")).toBeInTheDocument();
+    expect(dialogDetail.getByText("Ana")).toBeInTheDocument();
+    expect(dialogDetail.getByText("NF-1")).toBeInTheDocument();
     expect(screen.getByText(/Cable/)).toBeInTheDocument();
     expect(screen.getByText(/Crédito.*3 cuotas.*Recargo/)).toHaveTextContent("USD");
     expect(screen.getByText("Trabajos y repuestos operativos")).toBeInTheDocument();
@@ -265,5 +267,26 @@ describe("Ventas", () => {
     render(<ErpAuthContext.Provider value={makeAuth(["sales.view", "sales.create"])}><SalesWorkspace /></ErpAuthContext.Provider>);
     fireEvent.click(await screen.findByRole("button", { name: "Ver detalle" }));
     expect(await screen.findByRole("button", { name: "Registrar entrega parcial" })).toBeEnabled();
+  });
+
+  it("muestra KPIs de la página cargada excluyendo anuladas", async () => {
+    const base = { record_type: "sale", origin: "web", occurred_at: "2026-11-28T12:00:00Z", customer_name: "Ana", currency_code: "ARS", payment_state: "paid" };
+    rpc.mockReset().mockResolvedValue({
+      data: {
+        total_count: 40,
+        rows: [
+          { ...base, record_id: "a", reference_code: "A", total_amount: 1000, status_label: "confirmed" },
+          { ...base, record_id: "b", reference_code: "B", origin: "mostrador", total_amount: 3000, status_label: "confirmed" },
+          { ...base, record_id: "c", reference_code: "C", total_amount: 9000, status_label: "cancelled" },
+        ],
+      },
+      error: null,
+    });
+    render(<SalesWorkspace />);
+    const kpis = within(await screen.findByLabelText("Resumen de ventas"));
+    expect(kpis.getByText("40")).toBeInTheDocument();
+    expect(kpis.getByText(/4\.000,00/)).toBeInTheDocument();
+    expect(kpis.getByText(/2\.000,00/)).toBeInTheDocument();
+    expect(kpis.getByText("1 / 1")).toBeInTheDocument();
   });
 });
