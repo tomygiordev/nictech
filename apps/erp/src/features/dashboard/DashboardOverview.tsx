@@ -84,11 +84,11 @@ type ChartAmounts = Omit<DailyMetrics, "day">;
 type ChartPoint = ChartAmounts & { label: string; fullLabel: string };
 
 const channels = [
-  { key: "pos_ars", label: "POS", color: "#1e293b" },
-  { key: "web_ars", label: "Web", color: "#005bd5" },
-  { key: "repairs_ars", label: "Reparaciones", color: "#087657" },
+  { key: "pos_ars", label: "POS", color: "#2563eb" },
+  { key: "web_ars", label: "Web", color: "#38bdf8" },
+  { key: "repairs_ars", label: "Reparaciones", color: "#10b981" },
 ] as const;
-const repairLine = { label: "Reparaciones abiertas", color: "#a15416" };
+const repairLine = { label: "Reparaciones abiertas", color: "#f59e0b" };
 
 function generateCommercialEvolution(period: PeriodType, series: DashboardMetrics["series"]): ChartPoint[] {
   const byMonth = period === "year" || period === "6m";
@@ -371,6 +371,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onSelectMo
                   <ComposedChart
                     data={chartData}
                     margin={{ top: 12, right: 12, left: -4, bottom: 4 }}
+                    barCategoryGap="28%"
                     accessibilityLayer
                   >
                     <CartesianGrid strokeDasharray="3 3" stroke="#F1F5F9" vertical={false} />
@@ -407,17 +408,28 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onSelectMo
                       allowDecimals={false}
                     />
                     <Tooltip content={<CustomChartTooltip visibleChannels={visibleChannels} />} />
-                    {visibleChannels.map(({ key, label, color }) => (
-                      <Bar key={key} yAxisId="left" dataKey={key} name={label} fill={color} maxBarSize={24} isAnimationActive={false} />
+                    {visibleChannels.map(({ key, label, color }, index) => (
+                      <Bar
+                        key={key}
+                        yAxisId="left"
+                        dataKey={key}
+                        name={label}
+                        stackId="sales"
+                        fill={color}
+                        maxBarSize={36}
+                        radius={index === visibleChannels.length - 1 ? [6, 6, 0, 0] : [0, 0, 0, 0]}
+                        isAnimationActive={false}
+                      />
                     ))}
                     <Line
                       yAxisId="right"
+                      type="monotone"
                       dataKey="repairs_opened"
                       name={repairLine.label}
                       stroke={repairLine.color}
-                      strokeDasharray="5 3"
-                      strokeWidth={2.5}
-                      dot={{ r: 3 }}
+                      strokeWidth={2}
+                      dot={{ r: 3, fill: "#ffffff", stroke: repairLine.color, strokeWidth: 2 }}
+                      activeDot={{ r: 5, fill: repairLine.color, stroke: "#ffffff", strokeWidth: 2 }}
                       isAnimationActive={false}
                     />
                   </ComposedChart>
@@ -434,7 +446,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onSelectMo
                   </div>
                 ))}
                 <div className="legend-item">
-                  <span aria-hidden="true" style={{ width: 14, borderTop: `2px dashed ${repairLine.color}` }} />
+                  <span aria-hidden="true" style={{ width: 14, borderTop: `2px solid ${repairLine.color}` }} />
                   <span>{repairLine.label}</span>
                 </div>
               </div>
