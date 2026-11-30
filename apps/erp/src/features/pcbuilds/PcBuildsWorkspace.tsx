@@ -7,6 +7,7 @@ import {
 } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Search, Eye, Plus, Cpu, Sparkles, ChevronLeft, ChevronRight } from "lucide-react";
+import "./pcBuilds.css";
 import {
   WorkspaceHeader,
   Modal,
@@ -215,15 +216,13 @@ const ComponentRowsFieldArray = ({
   addLabel,
   disabled = false,
 }: ComponentRowsProps) => (
-  <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+  <div className="pcb-rows">
     {fields.map((field, index) => {
       const rowErrors = getRowError(index);
       const slot = getSlot(index);
+      const hasCompatibility = slot !== "storage" && slot !== "gpu";
       return (
-        <div
-          key={field.id}
-          style={{ display: "grid", gridTemplateColumns: "1fr 1fr 132px 44px", gap: "8px", alignItems: "start" }}
-        >
+        <div key={field.id} className="pcb-row">
           <Field label="Slot" required error={rowErrors?.slot_code?.message}>
             {(a11y) => (
               <select
@@ -274,16 +273,16 @@ const ComponentRowsFieldArray = ({
 
           <button
             type="button"
-            className="pag-btn"
-            style={{ marginTop: "24px", minHeight: "40px" }}
+            className="pag-btn pcb-row__remove"
             onClick={() => onRemove(index)}
             disabled={disabled || fields.length <= 1}
             aria-label={`Quitar componente ${index + 1}`}
           >
             ✕
           </button>
-          {slot !== "storage" && slot !== "gpu" && (
-            <div className="erp-form-row" style={{ gridColumn: "1 / -1" }}>
+          {hasCompatibility && (
+            <div className="pcb-row__compat" role="group" aria-label={`Compatibilidad del componente ${index + 1}`}>
+              <span className="pcb-row__compat-title" aria-hidden="true">Compatibilidad</span>
               {(slot === "cpu" || slot === "motherboard") && (
                 <Field label="Socket" error={rowErrors?.socket?.message}>
                   {(a11y) => <input {...a11y} {...getFieldProps(index, "socket")} className="erp-form-input" disabled={disabled} />}
@@ -307,8 +306,7 @@ const ComponentRowsFieldArray = ({
 
     <button
       type="button"
-      className="pag-btn"
-      style={{ alignSelf: "flex-start" }}
+      className="pag-btn pcb-rows__add"
       onClick={onAdd}
       disabled={disabled}
     >
@@ -1681,7 +1679,7 @@ export const PcBuildsWorkspace = () => {
         title="Nuevo armado de PC"
         subtitle="Crea proyecto + revisión inicial + chequeo de compatibilidad"
         icon={Sparkles}
-        maxWidth="600px"
+        maxWidth="900px"
         scrollBody
       >
         <form

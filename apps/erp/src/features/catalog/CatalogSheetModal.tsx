@@ -1,11 +1,14 @@
 import React, { useEffect, useId, useRef, useState } from "react";
-import { Package } from "lucide-react";
+import { Package, Plus, ScanBarcode, Settings2, Trash2, Wand2 } from "lucide-react";
 import { Controller, useFieldArray, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Field, FormError } from "../../components/erp/FormFeedback";
 import { SearchableMultiSelect } from "../../components/erp/SearchableMultiSelect";
 import { ConfirmDialog, Modal } from "../../components/erp/WorkspaceUi";
 import { CatalogTypesManagement } from "./CatalogTypesManagement";
+import { CatalogSheetPhotos, type CatalogMedia } from "./CatalogSheetPhotos";
+import { CatalogSheetSection } from "./CatalogSheetSection";
+import "./catalogSheet.css";
 import { loadCatalogTypes, type CatalogType } from "./catalogTypesApi";
 import {
   calculateCosts,
@@ -13,6 +16,7 @@ import {
   prorateShippingShares,
 } from "./catalogCalculations";
 import { toUserMessage } from "../../lib/errors";
+import { formatCurrency } from "../../lib/formatters";
 import { supabase, type CatalogSheetPayload } from "../../lib/supabase";
 import {
   type DbCatalogProduct,
@@ -35,9 +39,7 @@ import {
 
 type Color = { id: string; name: string };
 type Variant = NonNullable<CatalogSheetPayload["variants"]>[number];
-type Media = NonNullable<CatalogSheetPayload["media"]>[number] & {
-  file?: File;
-};
+type Media = CatalogMedia;
 type SheetProduct = DbCatalogProduct & {
   sheet_template?: "celular" | "accesorio" | "funda" | "generic";
   web_status?: "draft" | "published" | "paused";
@@ -94,6 +96,13 @@ const dbMessage = (err: unknown) => {
     ? "La ficha nueva requiere actualizar la base."
     : toUserMessage(err, "No se pudo completar la operación. Reintentá.");
 };
+
+const formatPercent = (value: number | null | undefined) =>
+  value == null || !Number.isFinite(value)
+    ? "N/A"
+    : `${value.toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`;
+const badgeTone = (value: number | null | undefined) =>
+  value == null || !Number.isFinite(value) ? "catalog-badge--off" : value < 0 ? "catalog-badge--bad" : "catalog-badge--ok";
 
 const hasInvalidOwnPrice = (variant: Variant) => {
   if (variant.final_price_mode !== "own") return false;
@@ -784,7 +793,7 @@ export const CatalogSheetModal: React.FC<Props> = ({
             : "Se crea en borrador. El código se asigna automáticamente."
         }
         icon={Package}
-        maxWidth="760px"
+        maxWidth="1040px"
         scrollBody
         footer={
           <div style={{ width: "100%", display: "grid", gap: 10 }}>
@@ -803,11 +812,11 @@ export const CatalogSheetModal: React.FC<Props> = ({
         <form
           id={formId}
           noValidate
+          className="catalog-sheet"
           onSubmit={handleSubmit(requestSave, () => setError(null))}
-          style={{ display: "grid", gap: 14, padding: 4 }}
         >
           {missing.length > 0 && (
-            <div role="alert" style={{ color: "var(--rose-accent)" }}>
+            <div role="alert" className="catalog-sheet__notice" style={{ color: "var(--rose-accent)" }}>
               <strong>Falta completar para publicar:</strong>
               <ul>
                 {missing.map((item) => (
@@ -816,314 +825,368 @@ export const CatalogSheetModal: React.FC<Props> = ({
               </ul>
             </div>
           )}
-          {loading && <p role="status">Cargando ficha…</p>}
-          <div className="erp-form-row">
-            <Field label="Tipo" required error={errors.template?.message}>
-              {(a11y) => (
-                <select {...a11y} className="erp-form-select" required
-                  value={typeId ? `${template === "generic" ? "generic" : "custom"}:${typeId}` : template}
-                  onChange={(event) => {
-                    const value = event.target.value;
-                    if (value.startsWith("generic:") || value.startsWith("custom:")) {
-                      const id = value.slice(value.indexOf(":") + 1);
-                      const selected = catalogTypes.find((item) => item.id === id);
-                      setValue("template", selected?.sheet_template ?? "generic", { shouldDirty: true });
-                      setValue("typeId", id, { shouldDirty: true });
-                    } else {
-                      setValue("template", value as "celular" | "accesorio" | "funda", { shouldDirty: true });
-                      setValue("typeId", "", { shouldDirty: true });
-                    }
-                    setValue("attributeValues", {}, { shouldDirty: true });
-                  }}>
-                  {(["celular", "accesorio", "funda"] as const).filter((value) =>
-                    catalogTypes.length === 0 || catalogTypes.some((type) => type.code === `SHEET-${value.toUpperCase()}`))
-                    .map((value) => <option key={value} value={value}>
-                      {catalogTypes.find((type) => type.code === `SHEET-${value.toUpperCase()}`)?.name
-                        ?? (value === "celular" ? "Celular" : value === "accesorio" ? "Accesorio" : "Funda")}
-                    </option>)}
-                  {catalogTypes.filter((item) => !item.code?.startsWith("SHEET-")).map((item) => <option
-                    value={`${item.sheet_template === "generic" ? "generic" : "custom"}:${item.id}`} key={item.id}>{item.name}</option>)}
-                </select>
-              )}
-            </Field>
-            <Field label="Categoría" required={!product} error={errors.category?.message}>
-              {(a11y) => (
-                <select {...a11y} className="erp-form-select" {...register("category")} required={!product}>
-                  <option value="">Elegí una categoría</option>
-                  {categories.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
-                </select>
-              )}
-            </Field>
-            <Field label="Marca" required={!product} error={errors.brand?.message}>
-              {(a11y) => (
-                <select {...a11y} className="erp-form-select" {...register("brand")} required={!product}>
-                  <option value="">Elegí una marca</option>
-                  {brands.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
-                </select>
-              )}
-            </Field>
-          </div>
-          <button type="button" className="btn-secondary" onClick={() => setManageTypes(true)}>Gestionar tipos, categorías, marcas y modelos</button>
-          {selectedType?.product_type_attributes.filter((attr) => attr.is_active)
-            .sort((a, b) => a.position - b.position).map((attr) => <Field key={attr.key} label={attr.label} required={attr.required}>
-              {(a11y) => <Controller control={form.control} name={`attributeValues.${attr.key}`} render={({ field }) => {
-                if (attr.kind === "boolean") return <select {...a11y} className="erp-form-select" value={String(field.value ?? "")}
-                  onChange={(event) => field.onChange(event.target.value === "" ? "" : event.target.value === "true")}>
-                  <option value="">Elegí una opción</option><option value="true">Sí</option><option value="false">No</option>
-                </select>;
-                if (attr.kind === "select") return <select {...a11y} className="erp-form-select" value={String(field.value ?? "")}
-                  onChange={field.onChange}><option value="">Elegí una opción</option>
-                  {attr.options.map((option) => <option key={option} value={option}>{option}</option>)}
-                </select>;
-                return <input {...a11y} className="erp-form-input" type={attr.kind === "number" ? "number" : "text"}
-                  value={String(field.value ?? "")} onChange={field.onChange} />;
-              }} />}
-            </Field>)}
-          {template === "celular" ? (
-            <Field label="Modelo" required={!product} error={errors.model?.message}>
-              {(a11y) => (
-                <select {...a11y} className="erp-form-select" {...register("model")} required={!product}>
-                  <option value="">Elegí un modelo</option>
-                  {models.filter((m) => m.brand_id === brand).map((m) => (
-                    <option key={m.id} value={m.id}>{m.name}</option>
-                  ))}
-                </select>
-              )}
-            </Field>
-          ) : (
-            <Field
-              label="Sirve para"
-              hint={
-                models.length
-                  ? "Seleccioná uno o más modelos compatibles."
-                  : "No hay modelos para seleccionar."
-              }
-            >
-              {(a11y) => (
-                <SearchableMultiSelect
-                  {...a11y}
-                  options={models.map((m) => ({
-                    value: m.id,
-                    label: `${brands.find((b) => b.id === m.brand_id)?.name ?? ""} ${m.name}`.trim(),
-                  }))}
-                  value={compatible}
-                  disabled={!models.length}
-                  placeholder="Buscar modelo o marca"
-                  onChange={(next) => {
-                    setCompatible(next);
-                    setCompatibleDirty(true);
-                  }}
-                />
-              )}
-            </Field>
+          {loading && (
+            <p role="status" className="catalog-sheet__notice">
+              Cargando ficha…
+            </p>
           )}
-          <Field label="Nombre" required error={errors.name?.message}>
-            {(a11y) => (
-              <input
-                {...a11y}
-                className="erp-form-input"
-                required
-                {...register("name", { onChange: () => setNameEdited(true) })}
-              />
-            )}
-          </Field>
-          <button
-            type="button"
-            className="pag-btn"
-            style={{ justifySelf: "start" }}
-            onClick={() =>
-              setValue(
-                "name",
-                suggestCatalogName(
-                  template === "celular"
-                    ? "Celular"
-                    : template === "funda"
-                      ? "Funda"
-                      : template === "generic" ? selectedType?.name ?? "Producto" : "Accesorio",
-                  brands.find((b) => b.id === brand)?.name,
-                  models.find((m) => m.id === watch("model"))?.name,
-                  watch("capacity"),
-                ),
-                { shouldDirty: true },
-              )
+          <CatalogSheetSection
+            title="Clasificación"
+            action={
+              <button
+                type="button"
+                className="btn-secondary catalog-btn--sm"
+                aria-label="Gestionar tipos, categorías, marcas y modelos"
+                title="Gestionar tipos, categorías, marcas y modelos"
+                onClick={() => setManageTypes(true)}
+              >
+                <Settings2 size={14} aria-hidden="true" />
+                Gestionar…
+              </button>
             }
           >
-            Usar nombre sugerido
-          </button>
-          <div className="erp-form-row">
-            <Field
-              label={product ? "Costo ARS (solo si lo actualizás)" : "Costo estimado ARS"}
-              required={!product}
-              error={errors.cost?.message}
-            >
-              {(a11y) => (
-                <input {...a11y} className="erp-form-input" inputMode="decimal" {...register("cost")} required={!product} />
-              )}
-            </Field>
-            <Field label="Precio final ARS con IVA incluido" required error={errors.price?.message}>
-              {(a11y) => (
-                <input {...a11y} className="erp-form-input" inputMode="decimal" {...register("price")} required />
-              )}
-            </Field>
-          </div>
-          <p>
-            Costo efectivo: ${costTotals.effective.toFixed(2)} · Markup:{" "}
-            {costTotals.markup?.toFixed(2) ?? "N/A"}% · Margen:{" "}
-            {costTotals.margin?.toFixed(2) ?? "N/A"}%
-          </p>
-          <fieldset className="form-fieldset">
-            <legend>Otros costos por unidad</legend>
-            {costFields.map((field, index) => (
-              <div className="erp-form-row" key={field.id}>
-                <Field
-                  label={`Concepto ${index + 1}`}
-                  error={errors.costComponents?.[index]?.concept?.message}
-                >
-                  {(a11y) => (
-                    <input
-                      {...a11y}
-                      className="erp-form-input"
-                      {...register(`costComponents.${index}.concept`, {
-                        onChange: () => setCostComponentsDirty(true),
-                      })}
-                    />
-                  )}
-                </Field>
-                <Field
-                  label={`Monto ${index + 1}`}
-                  error={errors.costComponents?.[index]?.amount?.message}
-                >
-                  {(a11y) => (
-                    <input
-                      {...a11y}
-                      className="erp-form-input"
-                      inputMode="decimal"
-                      {...register(`costComponents.${index}.amount`, {
-                        onChange: () => setCostComponentsDirty(true),
-                      })}
-                    />
-                  )}
-                </Field>
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={() => {
-                    removeCost(index);
-                    setCostComponentsDirty(true);
-                  }}
-                >
-                  Quitar costo
-                </button>
-              </div>
-            ))}
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => {
-                addCost({ concept: "", amount: "" });
-                setCostComponentsDirty(true);
-              }}
-            >
-              Agregar costo
-            </button>
-            <div className="erp-form-row">
-              <Field label="Envío total ARS">
+            <div className="catalog-grid catalog-grid--2">
+              <Field label="Tipo" required error={errors.template?.message}>
                 {(a11y) => (
-                  <input
-                    {...a11y}
-                    className="erp-form-input"
-                    value={shipping}
-                    inputMode="decimal"
-                    onChange={(event) => setShipping(event.target.value)}
-                  />
+                  <select {...a11y} className="erp-form-select" required
+                    value={typeId ? `${template === "generic" ? "generic" : "custom"}:${typeId}` : template}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      if (value.startsWith("generic:") || value.startsWith("custom:")) {
+                        const id = value.slice(value.indexOf(":") + 1);
+                        const selected = catalogTypes.find((item) => item.id === id);
+                        setValue("template", selected?.sheet_template ?? "generic", { shouldDirty: true });
+                        setValue("typeId", id, { shouldDirty: true });
+                      } else {
+                        setValue("template", value as "celular" | "accesorio" | "funda", { shouldDirty: true });
+                        setValue("typeId", "", { shouldDirty: true });
+                      }
+                      setValue("attributeValues", {}, { shouldDirty: true });
+                    }}>
+                    {(["celular", "accesorio", "funda"] as const).filter((value) =>
+                      catalogTypes.length === 0 || catalogTypes.some((type) => type.code === `SHEET-${value.toUpperCase()}`))
+                      .map((value) => <option key={value} value={value}>
+                        {catalogTypes.find((type) => type.code === `SHEET-${value.toUpperCase()}`)?.name
+                          ?? (value === "celular" ? "Celular" : value === "accesorio" ? "Accesorio" : "Funda")}
+                      </option>)}
+                    {catalogTypes.filter((item) => !item.code?.startsWith("SHEET-")).map((item) => <option
+                      value={`${item.sheet_template === "generic" ? "generic" : "custom"}:${item.id}`} key={item.id}>{item.name}</option>)}
+                  </select>
                 )}
               </Field>
-              <Field label="Unidades para prorratear">
+              <Field label="Categoría" required={!product} error={errors.category?.message}>
+                {(a11y) => (
+                  <select {...a11y} className="erp-form-select" {...register("category")} required={!product}>
+                    <option value="">Elegí una categoría</option>
+                    {categories.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                  </select>
+                )}
+              </Field>
+              <Field label="Marca" required={!product} error={errors.brand?.message}>
+                {(a11y) => (
+                  <select {...a11y} className="erp-form-select" {...register("brand")} required={!product}>
+                    <option value="">Elegí una marca</option>
+                    {brands.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                  </select>
+                )}
+              </Field>
+              {template === "celular" ? (
+                <Field label="Modelo" required={!product} error={errors.model?.message}>
+                  {(a11y) => (
+                    <select {...a11y} className="erp-form-select" {...register("model")} required={!product}>
+                      <option value="">Elegí un modelo</option>
+                      {models.filter((m) => m.brand_id === brand).map((m) => (
+                        <option key={m.id} value={m.id}>{m.name}</option>
+                      ))}
+                    </select>
+                  )}
+                </Field>
+              ) : (
+                <Field
+                  label="Sirve para"
+                  hint={
+                    models.length
+                      ? "Seleccioná uno o más modelos compatibles."
+                      : "No hay modelos para seleccionar."
+                  }
+                >
+                  {(a11y) => (
+                    <SearchableMultiSelect
+                      {...a11y}
+                      options={models.map((m) => ({
+                        value: m.id,
+                        label: `${brands.find((b) => b.id === m.brand_id)?.name ?? ""} ${m.name}`.trim(),
+                      }))}
+                      value={compatible}
+                      disabled={!models.length}
+                      placeholder="Buscar modelo o marca"
+                      onChange={(next) => {
+                        setCompatible(next);
+                        setCompatibleDirty(true);
+                      }}
+                    />
+                  )}
+                </Field>
+              )}
+            </div>
+            {selectedType && selectedType.product_type_attributes.some((attr) => attr.is_active) && (
+              <div className="catalog-grid catalog-grid--2">
+                {selectedType.product_type_attributes.filter((attr) => attr.is_active)
+                  .sort((a, b) => a.position - b.position).map((attr) => <Field key={attr.key} label={attr.label} required={attr.required}>
+                    {(a11y) => <Controller control={form.control} name={`attributeValues.${attr.key}`} render={({ field }) => {
+                      if (attr.kind === "boolean") return <select {...a11y} className="erp-form-select" value={String(field.value ?? "")}
+                        onChange={(event) => field.onChange(event.target.value === "" ? "" : event.target.value === "true")}>
+                        <option value="">Elegí una opción</option><option value="true">Sí</option><option value="false">No</option>
+                      </select>;
+                      if (attr.kind === "select") return <select {...a11y} className="erp-form-select" value={String(field.value ?? "")}
+                        onChange={field.onChange}><option value="">Elegí una opción</option>
+                        {attr.options.map((option) => <option key={option} value={option}>{option}</option>)}
+                      </select>;
+                      return <input {...a11y} className="erp-form-input" type={attr.kind === "number" ? "number" : "text"}
+                        value={String(field.value ?? "")} onChange={field.onChange} />;
+                    }} />}
+                  </Field>)}
+              </div>
+            )}
+            <div className="catalog-inline catalog-inline--top">
+              <Field label="Nombre" required error={errors.name?.message}>
                 {(a11y) => (
                   <input
                     {...a11y}
                     className="erp-form-input"
-                    value={shippingUnits}
-                    inputMode="numeric"
-                    onChange={(event) => setShippingUnits(event.target.value)}
+                    required
+                    {...register("name", { onChange: () => setNameEdited(true) })}
                   />
                 )}
               </Field>
               <button
                 type="button"
-                className="btn-secondary"
-                disabled={!shippingProration}
-                onClick={() => {
-                  if (!shippingProration) return;
-                  addCost({ concept: "Envío", amount: String(shippingProration.perUnit) });
-                  setCostComponentsDirty(true);
-                }}
+                className="btn-secondary catalog-btn--sm catalog-btn--field"
+                onClick={() =>
+                  setValue(
+                    "name",
+                    suggestCatalogName(
+                      template === "celular"
+                        ? "Celular"
+                        : template === "funda"
+                          ? "Funda"
+                          : template === "generic" ? selectedType?.name ?? "Producto" : "Accesorio",
+                      brands.find((b) => b.id === brand)?.name,
+                      models.find((m) => m.id === watch("model"))?.name,
+                      watch("capacity"),
+                    ),
+                    { shouldDirty: true },
+                  )
+                }
               >
-                Agregar envío por unidad
+                <Wand2 size={14} aria-hidden="true" />
+                Usar nombre sugerido
               </button>
-              {shippingProration && shippingProration.remainder > 0 && (
+            </div>
+          </CatalogSheetSection>
+
+          <CatalogSheetSection title="Costos y precio">
+            <div className="catalog-grid catalog-grid--2">
+              <Field
+                label={product ? "Costo ARS (solo si lo actualizás)" : "Costo estimado ARS"}
+                required={!product}
+                error={errors.cost?.message}
+              >
+                {(a11y) => (
+                  <input {...a11y} className="erp-form-input" inputMode="decimal" {...register("cost")} required={!product} />
+                )}
+              </Field>
+              <Field label="Precio final ARS con IVA incluido" required error={errors.price?.message}>
+                {(a11y) => (
+                  <input {...a11y} className="erp-form-input" inputMode="decimal" {...register("price")} required />
+                )}
+              </Field>
+            </div>
+            <div className="catalog-summary" role="group" aria-label="Resumen de costos">
+              <div className="catalog-summary__main">
+                <span className="catalog-summary__label">Costo efectivo</span>
+                <strong className="catalog-summary__value">{formatCurrency(costTotals.effective)}</strong>
+              </div>
+              <span className={`catalog-badge ${badgeTone(costTotals.markup)}`}>
+                Markup {formatPercent(costTotals.markup)}
+              </span>
+              <span className={`catalog-badge ${badgeTone(costTotals.margin)}`}>
+                Margen {formatPercent(costTotals.margin)}
+              </span>
+            </div>
+            <div className="catalog-sub">
+              <h5 className="catalog-sub__title">Otros costos por unidad</h5>
+              {costFields.map((field, index) => (
+                <div className="catalog-cost-row" key={field.id}>
+                  <Field
+                    label={`Concepto ${index + 1}`}
+                    error={errors.costComponents?.[index]?.concept?.message}
+                  >
+                    {(a11y) => (
+                      <input
+                        {...a11y}
+                        className="erp-form-input"
+                        {...register(`costComponents.${index}.concept`, {
+                          onChange: () => setCostComponentsDirty(true),
+                        })}
+                      />
+                    )}
+                  </Field>
+                  <Field
+                    label={`Monto ${index + 1}`}
+                    error={errors.costComponents?.[index]?.amount?.message}
+                  >
+                    {(a11y) => (
+                      <input
+                        {...a11y}
+                        className="erp-form-input"
+                        inputMode="decimal"
+                        {...register(`costComponents.${index}.amount`, {
+                          onChange: () => setCostComponentsDirty(true),
+                        })}
+                      />
+                    )}
+                  </Field>
+                  <button
+                    type="button"
+                    className="catalog-icon-btn catalog-icon-btn--danger"
+                    aria-label={`Quitar costo ${index + 1}`}
+                    title="Quitar costo"
+                    onClick={() => {
+                      removeCost(index);
+                      setCostComponentsDirty(true);
+                    }}
+                  >
+                    <Trash2 size={16} aria-hidden="true" />
+                  </button>
+                </div>
+              ))}
+              <div className="catalog-actions">
                 <button
                   type="button"
-                  className="btn-secondary"
+                  className="btn-secondary catalog-btn--sm"
                   onClick={() => {
-                    addCost({
-                      concept: "Envío (última unidad)",
-                      amount: String(shippingProration.lastUnit),
-                    });
+                    addCost({ concept: "", amount: "" });
                     setCostComponentsDirty(true);
                   }}
                 >
-                  Agregar última unidad (${shippingProration.lastUnit.toFixed(2)})
+                  <Plus size={14} aria-hidden="true" />
+                  Agregar costo
                 </button>
+              </div>
+            </div>
+            <div className="catalog-sub">
+              <h5 className="catalog-sub__title">Envío prorrateado</h5>
+              <div className="catalog-grid catalog-grid--2">
+                <Field label="Envío total ARS">
+                  {(a11y) => (
+                    <input
+                      {...a11y}
+                      className="erp-form-input"
+                      value={shipping}
+                      inputMode="decimal"
+                      onChange={(event) => setShipping(event.target.value)}
+                    />
+                  )}
+                </Field>
+                <Field label="Unidades para prorratear">
+                  {(a11y) => (
+                    <input
+                      {...a11y}
+                      className="erp-form-input"
+                      value={shippingUnits}
+                      inputMode="numeric"
+                      onChange={(event) => setShippingUnits(event.target.value)}
+                    />
+                  )}
+                </Field>
+              </div>
+              <div className="catalog-actions">
+                <button
+                  type="button"
+                  className="btn-secondary catalog-btn--sm"
+                  disabled={!shippingProration}
+                  onClick={() => {
+                    if (!shippingProration) return;
+                    addCost({ concept: "Envío", amount: String(shippingProration.perUnit) });
+                    setCostComponentsDirty(true);
+                  }}
+                >
+                  Agregar envío por unidad
+                </button>
+                {shippingProration && shippingProration.remainder > 0 && (
+                  <button
+                    type="button"
+                    className="btn-secondary catalog-btn--sm"
+                    onClick={() => {
+                      addCost({
+                        concept: "Envío (última unidad)",
+                        amount: String(shippingProration.lastUnit),
+                      });
+                      setCostComponentsDirty(true);
+                    }}
+                  >
+                    Agregar última unidad (${shippingProration.lastUnit.toFixed(2)})
+                  </button>
+                )}
+              </div>
+              {shippingProration && shippingProration.remainder > 0 && (
+                <small className="erp-form-hint">
+                  Prorrateo: {shippingProration.shares.length - 1} u. de $
+                  {shippingProration.perUnit.toFixed(2)} + última unidad de $
+                  {shippingProration.lastUnit.toFixed(2)} (residuo $
+                  {shippingProration.remainder.toFixed(2)} en la última unidad).
+                </small>
               )}
             </div>
-            {shippingProration && shippingProration.remainder > 0 && (
-              <small className="erp-form-hint">
-                Prorrateo: {shippingProration.shares.length - 1} u. de $
-                {shippingProration.perUnit.toFixed(2)} + última unidad de $
-                {shippingProration.lastUnit.toFixed(2)} (residuo $
-                {shippingProration.remainder.toFixed(2)} en la última unidad).
-              </small>
-            )}
-          </fieldset>
-          <div className="erp-form-row">
-            <Field label="Proveedor">
-              {(a11y) => (
-                <select {...a11y} className="erp-form-select" {...register("supplierId")}>
-                  <option value="">Sin proveedor</option>
-                  {suppliers
-                    .filter((item) => item.is_active || item.id === product?.preferred_supplier_id)
-                    .map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {item.display_name}
-                        {item.is_active ? "" : " (inactivo)"}
-                      </option>
-                    ))}
-                </select>
-              )}
-            </Field>
-            <Field label="Código de proveedor">
-              {(a11y) => (
-                <input {...a11y} className="erp-form-input" {...register("supplierCode")} />
-              )}
-            </Field>
-            <Field label="Código secundario">
-              {(a11y) => (
-                <input {...a11y} className="erp-form-input" {...register("secondaryCode")} />
-              )}
-            </Field>
-          </div>
-          <div className="erp-form-row">
-            <Field label="Código de barras del producto">{(a11y) => <input {...a11y} className="erp-form-input"
-              value={baseBarcode} onChange={(event) => { setBaseBarcode(event.target.value); setBaseBarcodeDirty(true); }} />}</Field>
-            <button type="button" className="btn-secondary" onClick={() => void generateBarcode(-1)}>
-              Generar EAN-13 interno para producto
-            </button>
-          </div>
-          <fieldset className="form-fieldset" style={{ gridColumn: "1 / -1", minWidth: 0 }}>
-            <legend>Colores</legend>
-            <div className="erp-form-row">
-              <div>
+          </CatalogSheetSection>
+
+          <CatalogSheetSection title="Códigos" wide>
+            <div className="catalog-grid catalog-grid--3">
+              <Field label="Proveedor">
+                {(a11y) => (
+                  <select {...a11y} className="erp-form-select" {...register("supplierId")}>
+                    <option value="">Sin proveedor</option>
+                    {suppliers
+                      .filter((item) => item.is_active || item.id === product?.preferred_supplier_id)
+                      .map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.display_name}
+                          {item.is_active ? "" : " (inactivo)"}
+                        </option>
+                      ))}
+                  </select>
+                )}
+              </Field>
+              <Field label="Código de proveedor">
+                {(a11y) => (
+                  <input {...a11y} className="erp-form-input" {...register("supplierCode")} />
+                )}
+              </Field>
+              <Field label="Código secundario">
+                {(a11y) => (
+                  <input {...a11y} className="erp-form-input" {...register("secondaryCode")} />
+                )}
+              </Field>
+            </div>
+            <div className="catalog-inline catalog-inline--barcode">
+              <Field label="Código de barras del producto">{(a11y) => <input {...a11y} className="erp-form-input"
+                value={baseBarcode} onChange={(event) => { setBaseBarcode(event.target.value); setBaseBarcodeDirty(true); }} />}</Field>
+              <button
+                type="button"
+                className="btn-secondary catalog-btn--sm"
+                aria-label="Generar EAN-13 interno para producto"
+                onClick={() => void generateBarcode(-1)}
+              >
+                <ScanBarcode size={14} aria-hidden="true" />
+                Generar EAN-13
+              </button>
+            </div>
+          </CatalogSheetSection>
+
+          <CatalogSheetSection title="Variantes y stock" wide>
+            <div className="catalog-grid catalog-grid--2">
+              <div className="catalog-inline">
                 <Field label="Color del catálogo">
                   {(a11y) => (
                     <select
@@ -1139,11 +1202,12 @@ export const CatalogSheetModal: React.FC<Props> = ({
                     </select>
                   )}
                 </Field>
-                <button type="button" className="pag-btn" disabled={!selectedColor || saving} onClick={addColor}>
+                <button type="button" className="btn-secondary catalog-btn--sm" disabled={!selectedColor || saving} onClick={addColor}>
+                  <Plus size={14} aria-hidden="true" />
                   Agregar color
                 </button>
               </div>
-              <div>
+              <div className="catalog-inline">
                 <Field label="Crear color nuevo">
                   {(a11y) => (
                     <input
@@ -1154,144 +1218,77 @@ export const CatalogSheetModal: React.FC<Props> = ({
                     />
                   )}
                 </Field>
-                <button type="button" className="pag-btn" disabled={!newColor.trim() || saving} onClick={createColor}>
+                <button type="button" className="btn-secondary catalog-btn--sm" disabled={!newColor.trim() || saving} onClick={createColor}>
                   Crear color
                 </button>
               </div>
             </div>
             {product && !stockEnabled && (
-              <button type="button" className="pag-btn" style={{ marginTop: 12 }} onClick={() => setStockEnabled(true)}>
-                Cargar stock inicial
-              </button>
+              <div className="catalog-actions">
+                <button type="button" className="btn-secondary catalog-btn--sm" onClick={() => setStockEnabled(true)}>
+                  Cargar stock inicial
+                </button>
+              </div>
             )}
             {stockEnabled && variants.some((variant) => variant.is_active !== false) && (
-              <p style={{ fontSize: 12, color: "var(--text-muted)" }}>
+              <p className="catalog-card__hint">
                 {sellableLocations.length
                   ? "Para cargar stock inicial, completá la cantidad, la ubicación y el costo."
                   : "No hay ubicaciones activas habilitadas para cargar stock inicial."}
               </p>
             )}
             {stockEnabled && variants.some((variant) => variant.is_active !== false) && (
-              <Field label="Costo unitario para todas las variantes">
-                {(a11y) => (
-                  <input
-                    {...a11y}
-                    className="erp-form-input"
-                    inputMode="decimal"
-                    value={sharedStockCost}
-                    onChange={(event) => {
-                      const value = event.target.value;
-                      setSharedStockCost(value);
-                      variants.forEach((variant, index) => {
-                        if (editedStockCosts.current.has(variant.code) || !initialStock?.[index]?.quantity?.trim()) return;
-                        setValue(`initialStock.${index}.unitCost`, value, { shouldDirty: true });
-                        setValue(`initialStock.${index}.confirmZeroCost`, false);
-                      });
-                    }}
-                  />
-                )}
-              </Field>
-            )}
-            {variants.map((v, i) => {
-              const showStock = stockEnabled && v.is_active !== false;
-              const stockErrors = errors.initialStock?.[i];
-              const priceError = submitCount > 0 && variantsDirty && hasInvalidOwnPrice(v)
-                ? "Ingresá un precio propio válido con hasta dos decimales."
-                : null;
-
-              return (
-                <section
-                  key={v.id ?? v.code}
-                  aria-label={v.name}
-                  style={{ borderTop: "1px solid var(--border-line)", marginTop: 12, paddingTop: 12 }}
-                >
-                  <h4 style={{ margin: "0 0 12px" }}>{v.name}</h4>
-                  {showStock && (
-                    <div className="erp-form-row">
-                      <Field label={`Cantidad inicial ${v.name}`} error={stockErrors?.quantity?.message}>
-                        {(a11y) => (
-                          <input
-                            {...a11y}
-                            className="erp-form-input"
-                            type="number"
-                            min="1"
-                            step="1"
-                            {...register(`initialStock.${i}.quantity`, {
-                              onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
-                                if (event.target.value && sharedStockCost && !editedStockCosts.current.has(v.code)) {
-                                  setValue(`initialStock.${i}.unitCost`, sharedStockCost, { shouldDirty: true });
-                                  setValue(`initialStock.${i}.confirmZeroCost`, false);
-                                }
-                              },
-                            })}
-                          />
-                        )}
-                      </Field>
-                      <Field label={`Ubicación inicial ${v.name}`} error={stockErrors?.locationId?.message}>
-                        {(a11y) => (
-                          <Controller
-                            name={`initialStock.${i}.locationId`}
-                            control={form.control}
-                            defaultValue=""
-                            render={({ field }) => (
-                              <select
-                                {...a11y}
-                                {...field}
-                                className="erp-form-select"
-                                value={field.value || defaultLocationId}
-                              >
-                                <option value="" disabled={Boolean(defaultLocationId)}>Elegí una ubicación…</option>
-                                {sellableLocations.map((location) => (
-                                  <option key={location.id} value={location.id}>{location.name}</option>
-                                ))}
-                              </select>
-                            )}
-                          />
-                        )}
-                      </Field>
-                    </div>
+              <div className="catalog-grid catalog-grid--3">
+                <Field label="Costo unitario para todas las variantes">
+                  {(a11y) => (
+                    <input
+                      {...a11y}
+                      className="erp-form-input"
+                      inputMode="decimal"
+                      value={sharedStockCost}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        setSharedStockCost(value);
+                        variants.forEach((variant, index) => {
+                          if (editedStockCosts.current.has(variant.code) || !initialStock?.[index]?.quantity?.trim()) return;
+                          setValue(`initialStock.${index}.unitCost`, value, { shouldDirty: true });
+                          setValue(`initialStock.${index}.confirmZeroCost`, false);
+                        });
+                      }}
+                    />
                   )}
-                  <div className="erp-form-row">
-                    {showStock && (
-                      <div>
-                        <Field label={`Costo unitario inicial ${v.name}`} error={stockErrors?.unitCost?.message}>
-                          {(a11y) => (
-                            <Controller
-                              name={`initialStock.${i}.unitCost`}
-                              control={form.control}
-                              render={({ field }) => (
-                                <input
-                                  {...a11y}
-                                  {...field}
-                                  value={field.value ?? (editedStockCosts.current.has(v.code) ? "" : sharedStockCost)}
-                                  className="erp-form-input"
-                                  inputMode="decimal"
-                                  onChange={(event) => {
-                                    editedStockCosts.current.add(v.code);
-                                    field.onChange(event);
-                                    setValue(`initialStock.${i}.confirmZeroCost`, false);
-                                  }}
-                                />
-                              )}
-                            />
-                          )}
-                        </Field>
-                        {isZeroStockCost(initialStock?.[i]?.unitCost) && (
-                          <Field label="Confirmo que el costo es cero" error={stockErrors?.confirmZeroCost?.message}>
-                            {(a11y) => (
-                              <input
-                                {...a11y}
-                                type="checkbox"
-                                required
-                                style={{ alignSelf: "flex-start" }}
-                                {...register(`initialStock.${i}.confirmZeroCost`)}
-                              />
-                            )}
-                          </Field>
-                        )}
-                      </div>
-                    )}
-                    <div>
+                </Field>
+              </div>
+            )}
+            <div className="catalog-variants">
+              {variants.map((v, i) => {
+                const showStock = stockEnabled && v.is_active !== false;
+                const stockErrors = errors.initialStock?.[i];
+                const priceError = submitCount > 0 && variantsDirty && hasInvalidOwnPrice(v)
+                  ? "Ingresá un precio propio válido con hasta dos decimales."
+                  : null;
+
+                return (
+                  <section
+                    key={v.id ?? v.code}
+                    aria-label={v.name}
+                    className={`catalog-variant${v.is_active === false ? " catalog-variant--off" : ""}`}
+                  >
+                    <div className="catalog-variant__head">
+                      <h5 className="catalog-variant__name">{v.name}</h5>
+                      <label className="catalog-check">
+                        <input
+                          type="checkbox"
+                          checked={v.is_active !== false}
+                          onChange={(e) => {
+                            if (!e.target.checked) unregister(`initialStock.${i}`);
+                            changeVariant(i, { is_active: e.target.checked });
+                          }}
+                        />
+                        Activo
+                      </label>
+                    </div>
+                    <div className="catalog-grid catalog-grid--3">
                       <Field label={`Precio ${v.name}`}>
                         {(a11y) => (
                           <select
@@ -1325,54 +1322,131 @@ export const CatalogSheetModal: React.FC<Props> = ({
                           )}
                         </Field>
                       )}
+                      <div className="catalog-inline">
+                        <Field label="Código de barras">
+                          {(a11y) => (
+                            <input
+                              {...a11y}
+                              ref={(input) => { barcodeInputs.current[i] = input; }}
+                              className="erp-form-input"
+                              value={v.barcode ?? ""}
+                              onChange={(e) => changeVariant(i, { barcode: e.target.value })}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") e.preventDefault();
+                              }}
+                            />
+                          )}
+                        </Field>
+                        <button
+                          type="button"
+                          className="catalog-icon-btn"
+                          aria-label={`Generar EAN-13 interno ${v.name}`}
+                          title="Generar EAN-13 interno"
+                          onClick={() => void generateBarcode(i)}
+                        >
+                          <ScanBarcode size={16} aria-hidden="true" />
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                  <div className="erp-form-row" style={{ alignItems: "center" }}>
-                    <button type="button" className="btn-secondary" onClick={() => void generateBarcode(i)}>
-                      Generar EAN-13 interno
-                    </button>
-                    <Field label="Código de barras">
-                      {(a11y) => (
-                        <input
-                          {...a11y}
-                          ref={(input) => { barcodeInputs.current[i] = input; }}
-                          className="erp-form-input"
-                          value={v.barcode ?? ""}
-                          onChange={(e) => changeVariant(i, { barcode: e.target.value })}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") e.preventDefault();
-                          }}
-                        />
-                      )}
-                    </Field>
-                    <label className="erp-form-label">
-                      <input
-                        type="checkbox"
-                        checked={v.is_active !== false}
-                        onChange={(e) => {
-                          if (!e.target.checked) unregister(`initialStock.${i}`);
-                          changeVariant(i, { is_active: e.target.checked });
-                        }}
-                      />{" "}
-                      Activo
-                    </label>
-                  </div>
-                </section>
-              );
-            })}
-            <small>
+                    {showStock && (
+                      <div className="catalog-grid catalog-grid--3">
+                        <Field label={`Cantidad inicial ${v.name}`} error={stockErrors?.quantity?.message}>
+                          {(a11y) => (
+                            <input
+                              {...a11y}
+                              className="erp-form-input"
+                              type="number"
+                              min="1"
+                              step="1"
+                              {...register(`initialStock.${i}.quantity`, {
+                                onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
+                                  if (event.target.value && sharedStockCost && !editedStockCosts.current.has(v.code)) {
+                                    setValue(`initialStock.${i}.unitCost`, sharedStockCost, { shouldDirty: true });
+                                    setValue(`initialStock.${i}.confirmZeroCost`, false);
+                                  }
+                                },
+                              })}
+                            />
+                          )}
+                        </Field>
+                        <Field label={`Ubicación inicial ${v.name}`} error={stockErrors?.locationId?.message}>
+                          {(a11y) => (
+                            <Controller
+                              name={`initialStock.${i}.locationId`}
+                              control={form.control}
+                              defaultValue=""
+                              render={({ field }) => (
+                                <select
+                                  {...a11y}
+                                  {...field}
+                                  className="erp-form-select"
+                                  value={field.value || defaultLocationId}
+                                >
+                                  <option value="" disabled={Boolean(defaultLocationId)}>Elegí una ubicación…</option>
+                                  {sellableLocations.map((location) => (
+                                    <option key={location.id} value={location.id}>{location.name}</option>
+                                  ))}
+                                </select>
+                              )}
+                            />
+                          )}
+                        </Field>
+                        <div>
+                          <Field label={`Costo unitario inicial ${v.name}`} error={stockErrors?.unitCost?.message}>
+                            {(a11y) => (
+                              <Controller
+                                name={`initialStock.${i}.unitCost`}
+                                control={form.control}
+                                render={({ field }) => (
+                                  <input
+                                    {...a11y}
+                                    {...field}
+                                    value={field.value ?? (editedStockCosts.current.has(v.code) ? "" : sharedStockCost)}
+                                    className="erp-form-input"
+                                    inputMode="decimal"
+                                    onChange={(event) => {
+                                      editedStockCosts.current.add(v.code);
+                                      field.onChange(event);
+                                      setValue(`initialStock.${i}.confirmZeroCost`, false);
+                                    }}
+                                  />
+                                )}
+                              />
+                            )}
+                          </Field>
+                          {isZeroStockCost(initialStock?.[i]?.unitCost) && (
+                            <Field label="Confirmo que el costo es cero" error={stockErrors?.confirmZeroCost?.message}>
+                              {(a11y) => (
+                                <input
+                                  {...a11y}
+                                  type="checkbox"
+                                  required
+                                  style={{ alignSelf: "flex-start" }}
+                                  {...register(`initialStock.${i}.confirmZeroCost`)}
+                                />
+                              )}
+                            </Field>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </section>
+                );
+              })}
+            </div>
+            <small className="catalog-card__hint">
               El stock posterior se administra mediante movimientos de Stock.
             </small>
-          </fieldset>
-          <fieldset className="form-fieldset" style={{ gridColumn: "1 / -1", minWidth: 0 }}>
-            <legend>Publicación web</legend>
+          </CatalogSheetSection>
+
+          <CatalogSheetSection title="Publicación web">
             <Field label="Descripción interna (no se publica)" error={errors.internalDescription?.message}>
               {(a11y) => <textarea {...a11y} className="erp-form-textarea" {...register("internalDescription")} />}
             </Field>
             <Field label="Descripción web" error={errors.description?.message}>
               {(a11y) => <textarea {...a11y} className="erp-form-textarea" {...register("description")} />}
             </Field>
-            <label className="erp-form-label" style={{ display: "block", marginBottom: 12 }}>
+            <label className="catalog-check">
               <input
                 type="checkbox"
                 checked={customWeb}
@@ -1381,7 +1455,7 @@ export const CatalogSheetModal: React.FC<Props> = ({
                   if (!e.target.checked)
                     setValue("publicName", "", { shouldDirty: true });
                 }}
-              />{" "}
+              />
               Personalizar nombre para la web
             </label>
             {customWeb && (
@@ -1397,7 +1471,7 @@ export const CatalogSheetModal: React.FC<Props> = ({
               {(a11y) => <input {...a11y} className="erp-form-input" {...register("tags")} />}
             </Field>
             {template === "celular" && (
-              <div className="erp-form-row">
+              <div className="catalog-grid catalog-grid--2">
                 <Field label="Capacidad" error={errors.capacity?.message}>
                   {(a11y) => <input {...a11y} className="erp-form-input" {...register("capacity")} />}
                 </Field>
@@ -1413,160 +1487,24 @@ export const CatalogSheetModal: React.FC<Props> = ({
                 </Field>
               </div>
             )}
-            <Field
-              label="Agregar fotos"
+          </CatalogSheetSection>
+
+          <CatalogSheetSection title="Fotos">
+            <CatalogSheetPhotos
+              media={media}
+              variants={variants}
+              disabled={product?.media_initialized === false}
               hint={product?.media_initialized === false ? "Todavía no podés editar las fotos de este producto." : null}
-            >
-              {(a11y) => (
-                <input
-                  {...a11y}
-                  className="erp-form-input"
-                  type="file"
-                  accept="image/*"
-                  multiple
-                  disabled={product?.media_initialized === false}
-                  onChange={(e) => {
-                    const files = Array.from(e.target.files ?? []);
-                    setMedia((old) => [
-                      ...old,
-                      ...files.map((file, i) => ({
-                        file,
-                        storage_path: "",
-                        sort_order: old.length + i,
-                        is_primary: old.length === 0 && i === 0,
-                      })),
-                    ]);
-                    setMediaDirty(true);
-                    e.target.value = "";
-                  }}
-                />
-              )}
-            </Field>
-            {media.map((item, i) => (
-              <div
-                key={item.id ?? `${item.file?.name}-${i}`}
-                style={{ borderTop: "1px solid var(--border-line)", marginTop: 12, paddingTop: 12 }}
-              >
-                <p style={{ margin: "0 0 8px", overflowWrap: "anywhere" }}>
-                  {item.file?.name ?? item.storage_path.split("/").pop()}
-                </p>
-                <label className="erp-form-label" style={{ display: "block", marginBottom: 8 }}>
-                  <input
-                    type="radio"
-                    name="primary-photo"
-                    checked={Boolean(
-                      item.is_primary && !item.variant_id && !item.variant_code,
-                    )}
-                    onChange={() => {
-                      setMedia((old) =>
-                        old.map((m, j) => ({
-                          ...m,
-                          is_primary:
-                            j === i
-                              ? true
-                              : m.variant_id || m.variant_code
-                                ? m.is_primary
-                                : false,
-                          variant_id: j === i ? null : m.variant_id,
-                          variant_code: j === i ? undefined : m.variant_code,
-                        })),
-                      );
-                      setMediaDirty(true);
-                    }}
-                  />{" "}
-                  Principal
-                </label>
-                <Field label="Foto para">
-                  {(a11y) => (
-                    <select
-                      {...a11y}
-                      className="erp-form-select"
-                      value={
-                        item.variant_code ??
-                        (item.variant_id
-                          ? (variants.find((v) => v.id === item.variant_id)?.code ??
-                            "")
-                          : "")
-                      }
-                      onChange={(event) => {
-                        const code = event.target.value;
-                        setMedia((old) =>
-                          old.map((m, j) =>
-                            j === i
-                              ? {
-                                  ...m,
-                                  variant_id: null,
-                                  variant_code: code || undefined,
-                                  is_primary: Boolean(code),
-                                }
-                              : code &&
-                                  (m.variant_code === code ||
-                                    m.variant_id ===
-                                      variants.find((v) => v.code === code)?.id)
-                                ? { ...m, is_primary: false }
-                                : m,
-                          ),
-                        );
-                        setMediaDirty(true);
-                      }}
-                    >
-                      <option value="">Producto</option>
-                      {variants.map((v) => (
-                        <option key={v.code} value={v.code}>
-                          {v.name}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                </Field>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                  <button
-                    type="button"
-                    className="pag-btn"
-                    disabled={i === 0}
-                    onClick={() => {
-                      setMedia((old) => {
-                        const next = [...old];
-                        [next[i - 1], next[i]] = [next[i], next[i - 1]];
-                        return next;
-                      });
-                      setMediaDirty(true);
-                    }}
-                  >
-                    Subir
-                  </button>
-                  <button
-                    type="button"
-                    className="pag-btn"
-                    disabled={i === media.length - 1}
-                    onClick={() => {
-                      setMedia((old) => {
-                        const next = [...old];
-                        [next[i + 1], next[i]] = [next[i], next[i + 1]];
-                        return next;
-                      });
-                      setMediaDirty(true);
-                    }}
-                  >
-                    Bajar
-                  </button>
-                  <button
-                    type="button"
-                    className="pag-btn"
-                    onClick={() => {
-                      setMedia((old) => old.filter((_, j) => j !== i));
-                      setMediaDirty(true);
-                    }}
-                  >
-                    Quitar
-                  </button>
-                </div>
-              </div>
-            ))}
-          </fieldset>
+              onChange={(updater) => {
+                setMedia(updater);
+                setMediaDirty(true);
+              }}
+            />
+          </CatalogSheetSection>
+
           {product && (
-            <>
-              <div className="erp-form-row" style={{ alignItems: "center" }}>
+            <CatalogSheetSection title="Administración" wide>
+              <div className="catalog-inline catalog-inline--barcode">
                 <Field label="Nuevo código">
                   {(a11y) => (
                     <input
@@ -1579,32 +1517,32 @@ export const CatalogSheetModal: React.FC<Props> = ({
                 </Field>
                 <button
                   type="button"
-                  className="pag-btn"
-                  style={{ justifySelf: "start" }}
+                  className="btn-secondary catalog-btn--sm"
                   disabled={saving || !newCode.trim()}
                   onClick={() => setConfirmRecode(true)}
                 >
                   Recodificar
                 </button>
               </div>
-              <button
-                type="button"
-                className="pag-btn"
-                style={{ justifySelf: "start" }}
-                disabled={saving || loading || loadFailed}
-                onClick={publish}
-              >
-                {product.web_status === "published"
-                  ? "Pausar"
-                  : product.web_status === "paused"
-                    ? "Reanudar"
-                    : "Publicar"}
-              </button>
-              <small>
-                Publicar usa los datos guardados. Guardá los cambios antes de
-                publicar.
-              </small>
-            </>
+              <div className="catalog-actions">
+                <button
+                  type="button"
+                  className="btn-secondary catalog-btn--sm"
+                  disabled={saving || loading || loadFailed}
+                  onClick={publish}
+                >
+                  {product.web_status === "published"
+                    ? "Pausar"
+                    : product.web_status === "paused"
+                      ? "Reanudar"
+                      : "Publicar"}
+                </button>
+                <small className="catalog-card__hint">
+                  Publicar usa los datos guardados. Guardá los cambios antes de
+                  publicar.
+                </small>
+              </div>
+            </CatalogSheetSection>
           )}
         </form>
       </Modal>

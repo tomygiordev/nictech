@@ -1,0 +1,243 @@
+/* Ficha de Reparación: encabezado + dos columnas (datos de ingreso / resumen económico). */
+.repair-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+.repair-detail__head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 16px;
+  border: 1px solid var(--border-line);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+}
+.repair-detail__ident {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.repair-detail__device-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.repair-detail__device {
+  margin: 0;
+  font-size: 1.125rem;
+  font-weight: 700;
+}
+.repair-detail__customer,
+.repair-detail__tracking {
+  margin: 6px 0 0;
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+}
+.repair-detail__tracking code {
+  font-size: 0.75rem;
+}
+.repair-detail__tracking-code {
+  color: var(--accent-mint);
+  font-family: monospace;
+  font-size: 0.875rem;
+  letter-spacing: 0.04em;
+}
+.repair-detail__actions {
+  flex: 0 1 360px;
+  min-width: 0;
+}
+.repair-detail__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 16px;
+  align-items: start;
+}
+.repair-detail__main,
+.repair-detail__side {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.repair-detail__main .flow-detail-tabs {
+  margin: 0;
+}
+.repair-detail__flow {
+  padding: 14px 16px;
+  border: 1px solid rgba(0, 168, 232, 0.2);
+  border-radius: 10px;
+  background: rgba(0, 168, 232, 0.05);
+}
+.repair-detail__flow > div:first-child {
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.repair-detail__flow > div:first-child > div:last-child {
+  flex-wrap: wrap;
+}
+
+/* Bloques con título */
+.repair-block,
+.repair-side-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--border-line);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+}
+.repair-block__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+.repair-block__title,
+.repair-side-card__title {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 700;
+}
+.repair-block__note {
+  margin: 0;
+}
+.repair-label {
+  color: var(--text-muted);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+/* Datos de ingreso */
+.repair-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.repair-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.repair-field--wide {
+  grid-column: 1 / -1;
+}
+.repair-field__value {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.03);
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+.repair-field__value--strong {
+  font-weight: 600;
+}
+
+/* Columna derecha */
+.repair-totals {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+.repair-totals > div {
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+}
+.repair-totals dt {
+  color: var(--text-muted);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.repair-totals dd {
+  margin: 2px 0 0;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.repair-totals__balance.is-due dd {
+  color: var(--amber-text);
+}
+.repair-side-card__actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.repair-side-card__actions > button {
+  justify-content: center;
+}
+.repair-side-card .flow-table-wrapper {
+  margin-top: 0 !important;
+  overflow-x: visible;
+}
+.repair-side-card .flow-table {
+  width: 100%;
+  table-layout: auto;
+}
+.repair-side-card .flow-table th,
+.repair-side-card .flow-table td {
+  padding: 6px 6px;
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+.repair-delivery {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.8125rem;
+}
+.repair-delivery p {
+  margin: 0;
+}
+.repair-delivery--done {
+  padding: 10px 12px;
+  border: 1px solid rgba(16, 185, 129, 0.3);
+  border-radius: 8px;
+  background: rgba(16, 185, 129, 0.1);
+}
+.repair-delivery--done > strong {
+  color: var(--emerald-text);
+}
+
+/* Elementos internos reutilizados */
+.repair-detail .repair-workshop__facts {
+  grid-template-columns: 1fr;
+}
+.repair-detail .repair-print-actions > label {
+  max-width: none;
+}
+.repair-detail .repair-print-actions__buttons > button {
+  min-height: 38px;
+}
+.repair-block .repair-credential-card__header {
+  align-items: flex-start;
+}
+
+/* A 1024px o menos: una sola columna */
+@media (max-width: 1024px) {
+  .repair-detail__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .repair-detail__actions {
+    flex-basis: 100%;
+  }
+}
+@media (max-width: 600px) {
+  .repair-fields,
+  .repair-totals {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -80,6 +80,9 @@ describe("PriceGridPanel", () => {
     expect(within(row).getByText("100 %")).toBeInTheDocument();
     expect(within(row).getByText("50 %")).toBeInTheDocument();
     expect(screen.getByText("Funda · Negro")).toBeInTheDocument();
+    expect(within(row).getByText("50 %")).toHaveClass("completed");
+    const low = screen.getByText("Funda", { selector: "strong" }).closest("tr") as HTMLElement;
+    expect(within(low).getAllByText("100 %").length).toBeGreaterThan(0);
   });
 
   it("avisa cuando una fila tiene precio web propio", async () => {
@@ -130,6 +133,9 @@ describe("PriceGridPanel", () => {
     const dialog = await screen.findByText("Vista previa del ajuste de precios");
     expect(dialog).toBeInTheDocument();
     expect(screen.getByText(/1\.100,00/)).toBeInTheDocument();
+    const totals = within(screen.getByLabelText("Totales de la vista previa"));
+    expect(totals.getByText("Precios a cambiar").nextSibling).toHaveTextContent("1");
+    expect(totals.getByText("Variación promedio").nextSibling).toHaveTextContent("10 %");
     expect(mock.rpc).not.toHaveBeenCalledWith("apply_catalog_price_changes", expect.anything());
 
     fireEvent.click(screen.getByRole("button", { name: "Aplicar 1 cambios" }));

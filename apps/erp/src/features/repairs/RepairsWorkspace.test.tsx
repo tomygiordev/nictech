@@ -43,6 +43,9 @@ vi.mock("./api", async (importOriginal) => {
     listRepairParts: vi.fn(),
     listRepairLabor: vi.fn(),
     listRepairPayments: vi.fn(),
+    listRepairPhotos: vi.fn(),
+    listRepairTestRuns: vi.fn(),
+    listAssignableTechnicians: vi.fn(),
     transitionRepairOrder: vi.fn(),
     getActiveTestTemplate: vi.fn(),
     recordRepairTestRun: vi.fn(),
@@ -182,6 +185,9 @@ beforeEach(() => {
   ]);
   vi.mocked(api.listRepairParts).mockResolvedValue([]);
   vi.mocked(api.listRepairLabor).mockResolvedValue([]);
+  vi.mocked(api.listRepairPhotos).mockResolvedValue([]);
+  vi.mocked(api.listRepairTestRuns).mockResolvedValue([]);
+  vi.mocked(api.listAssignableTechnicians).mockResolvedValue([]);
   vi.mocked(api.listRepairPayments).mockResolvedValue([]);
   vi.mocked(api.transitionRepairOrder).mockResolvedValue("ev-2");
   vi.mocked(api.getActiveTestTemplate).mockResolvedValue({
@@ -387,6 +393,80 @@ describe("RepairsWorkspace", () => {
     expect(paymentAmount).toHaveClass("amount-val");
     expect(paymentAmount.closest("td")).toHaveClass("num");
     expect(within(table).getByRole("button", { name: "Revertir cobro" })).toBeInTheDocument();
+
+    const totals = within(workSection.querySelector("dl") as HTMLElement);
+    expect(totals.getByText("Trabajos").nextElementSibling).toHaveTextContent(/ARS\s*700,00/);
+    expect(totals.getByText("Cobrado").nextElementSibling).toHaveTextContent(/ARS\s*2\.000,00/);
+    expect(totals.getByText("Saldo a favor").nextElementSibling).toHaveTextContent(/ARS\s*1\.300,00/);
+  });
+
+  it("en una orden entregada no ofrece cargar fotos y muestra el título de fotos una sola vez", async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.listRepairPhotos).mockResolvedValue([]);
+    renderWorkspace();
+
+    await user.click(await screen.findByRole("button", { name: /REP-0003/ }));
+    const detailDialog = await screen.findByRole("dialog", { name: "Ficha de Reparación: REP-0003" });
+    const photos = await within(detailDialog).findByRole("region", { name: "Fotos del equipo" });
+    expect(within(photos).getAllByText("Fotos del equipo")).toHaveLength(1);
+    expect(within(photos).getByText(/La orden está cerrada/)).toBeInTheDocument();
+    expect(within(photos).queryByLabelText("Agregar fotos")).not.toBeInTheDocument();
+    expect(within(photos).queryByRole("button", { name: "Agregar fotos" })).not.toBeInTheDocument();
+    expect(within(detailDialog).getByRole("region", { name: "Entrega y garantía" })).toBeInTheDocument();
+  });
+
+  it("en una orden abierta muestra la carga de fotos sin título duplicado", async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.listRepairPhotos).mockResolvedValue([]);
+    renderWorkspace();
+
+    await user.click(await screen.findByRole("button", { name: /REP-0001/ }));
+    const detailDialog = await screen.findByRole("dialog", { name: "Ficha de Reparación: REP-0001" });
+    const photos = await within(detailDialog).findByRole("region", { name: "Fotos del equipo" });
+    expect(within(photos).getAllByText("Fotos del equipo")).toHaveLength(1);
+    expect(within(photos).getByLabelText("Agregar fotos")).toBeInTheDocument();
+    expect(within(detailDialog).getByText("Falla reportada")).toBeInTheDocument();
+  });
+
+  it("abre el modal de ingreso al montar con initialIntakeOpen y avisa que ya lo atendió", async () => {
+    const handled = vi.fn();
+    render(
+      <ErpAuthContext.Provider
+        value={{
+          session: null, organizationId: "org-1", branchIds: ["branch-1"],
+          permissions: ["repairs.view", "repairs.manage"], loading: false, error: null,
+          hasPermission: (perm) => ["repairs.view", "repairs.manage"].includes(perm),
+        }}
+      >
+        <RepairsWorkspace initialIntakeOpen onIntakeHandled={handled} />
+      </ErpAuthContext.Provider>,
+    );
+    expect(await screen.findByRole("dialog", { name: "Ingreso de Reparación a Taller" })).toBeInTheDocument();
+    expect(handled).toHaveBeenCalledOnce();
+  });
+
+  it("el acceso directo Nuevo Ingreso Taller del Centro operativo abre Reparaciones con el ingreso listo", async () => {
+    const user = userEvent.setup();
+    const permissions = ["dashboard.view", "repairs.view", "repairs.manage"];
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ErpAuthContext.Provider value={{
+          session: {
+            access_token: "token", refresh_token: "refresh", token_type: "bearer", expires_in: 3600,
+            user: { id: "user", app_metadata: {}, user_metadata: {}, aud: "authenticated", created_at: "2026-01-01" },
+          },
+          organizationId: "org-1", branchIds: ["branch-1"], permissions, loading: false, error: null,
+          hasPermission: (permission) => permissions.includes(permission),
+        }}>
+          <App />
+        </ErpAuthContext.Provider>
+      </QueryClientProvider>,
+    );
+    const actions = await screen.findByRole("region", { name: "Acciones Rápidas" });
+    await user.click(within(actions).getByRole("button", { name: "Nuevo Ingreso Taller" }));
+    expect(await screen.findByRole("dialog", { name: "Ingreso de Reparación a Taller" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Órdenes de reparación" })).toBeInTheDocument();
   });
 
   it("filtra la lista desde el panel opcional de filtros avanzados y limpia correctamente", async () => {

@@ -61,6 +61,7 @@ const mock = vi.hoisted(() => ({
   }>,
   rpcResult: { data: "doc-new", error: null as { code?: string; message: string } | null },
   rpcCalls: [] as Array<{ fn: string; params: unknown }>,
+  locationsError: null as { message: string } | null,
 }));
 
 vi.mock("../../lib/supabase", () => ({
@@ -99,7 +100,7 @@ vi.mock("../../lib/supabase", () => ({
         return Promise.resolve({ data: mock.balanceRows, error: null });
       }
       if (fn === "list_stock_locations") {
-        return Promise.resolve({ data: mock.locations, error: null });
+        return Promise.resolve({ data: mock.locations, error: mock.locationsError });
       }
       if (fn === "list_stock_count_catalog") {
         return Promise.resolve({ data: mock.countCatalog, error: null });
@@ -176,6 +177,7 @@ beforeEach(() => {
   mock.stockDocuments = [];
   mock.rpcResult = { data: "doc-new", error: null };
   mock.rpcCalls = [];
+  mock.locationsError = null;
 });
 
 afterEach(cleanup);
@@ -205,6 +207,83 @@ describe("existencias", () => {
     expect(await screen.findByRole("heading", { name: "Inventario y conteos" })).toBeInTheDocument();
     expect(screen.getByText("No hay artículos para contar")).toBeInTheDocument();
     expect(screen.getByLabelText("Producto a contar")).toBeInTheDocument();
+  });
+
+  it("en conteos arranca en la ubicación principal con stock y no en cuarentena", async () => {
+    const quarantineId = "66666666-6666-4666-8666-666666666666";
+    mock.locations = [
+      {
+        id: quarantineId,
+        branch_id: branchId,
+        code: "CUAR",
+        name: "Cuarentena de canjes",
+        allows_sale: false,
+        is_active: true,
+      },
+      {
+        id: locationId,
+        branch_id: branchId,
+        code: "LOC",
+        name: "Local Urdinarrain",
+        allows_sale: true,
+        is_active: true,
+      },
+    ];
+    mock.balanceRows = [makeBalance({ quantity_on_hand: 7 })];
+    mock.countCatalog = [
+      {
+        product_id: "33333333-3333-4333-8333-333333333333",
+        variant_id: null,
+        internal_code: "FND-01",
+        internal_name: "Funda Silicone",
+        supplier_code: null,
+        secondary_code: null,
+        inventory_tracking: "quantity",
+        product_type_id: "type-funda",
+        product_type_name: "Funda",
+        variant_name: null,
+        variant_code: null,
+        barcodes: [],
+      },
+    ];
+    renderStock(["stock.view", "stock.adjust", "stock.move"], { activeModuleId: "stock-counts" });
+    const select = await screen.findByLabelText("Ubicación a contar");
+    expect(select).toHaveValue(locationId);
+    expect(await screen.findByText("Funda Silicone")).toBeInTheDocument();
+    expect(screen.queryByText(/no tiene artículos con stock/)).not.toBeInTheDocument();
+  });
+
+  it("explica el estado vacío cuando la ubicación no tiene artículos con stock", async () => {
+    mock.balanceRows = [];
+    mock.countCatalog = [
+      {
+        product_id: "33333333-3333-4333-8333-333333333377",
+        variant_id: null,
+        internal_code: "CAB-7",
+        internal_name: "Cable C",
+        supplier_code: null,
+        secondary_code: null,
+        inventory_tracking: "quantity",
+        product_type_id: "acc",
+        product_type_name: "Accesorio",
+        variant_name: null,
+        variant_code: null,
+        barcodes: [],
+      },
+    ];
+    renderStock(["stock.view", "stock.adjust", "stock.move"], { activeModuleId: "stock-counts" });
+    expect(
+      await screen.findByText("Esta ubicación no tiene artículos con stock; elegí otra ubicación."),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Mostrar artículos sin stock" }));
+    expect(await screen.findByText("Cable C")).toBeInTheDocument();
+  });
+
+  it("muestra el error con reintentar si falla la carga del inventario", async () => {
+    mock.locationsError = { message: "network down" };
+    renderStock(["stock.view", "stock.adjust", "stock.move"], { activeModuleId: "stock-counts" });
+    expect(await screen.findByRole("button", { name: "Reintentar" })).toBeInTheDocument();
+    expect(screen.queryByText("Cargando inventario…")).not.toBeInTheDocument();
   });
 
   it("elige la fila correcta entre varias al buscar por código de proveedor en ajuste", async () => {
@@ -291,7 +370,8 @@ describe("existencias", () => {
       },
     ];
     renderStock(["stock.view", "stock.adjust", "stock.move"], { activeModuleId: "stock-counts" });
-    await screen.findByText(/Pin de carga · Única · Depósito: 0 u\./);
+    fireEvent.click(await screen.findByLabelText("Incluir artículos sin stock"));
+    expect(await screen.findByText("Pin de carga")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Filtrar por tipo"), { target: { value: "repuesto" } });
     const search = screen.getByLabelText("Producto a contar");
     fireEvent.focus(search);
@@ -341,7 +421,8 @@ describe("existencias", () => {
       },
     ];
     renderStock(["stock.view", "stock.adjust", "stock.move"], { activeModuleId: "stock-counts" });
-    await screen.findByText(/iPhone 15 128GB/);
+    fireEvent.click(await screen.findByLabelText("Incluir artículos sin stock"));
+    await screen.findByText("iPhone 15 128GB");
     const search = screen.getByLabelText("Producto a contar");
     fireEvent.focus(search);
     fireEvent.keyDown(search, { key: "Enter" });
@@ -563,7 +644,8 @@ describe("existencias", () => {
     });
 
     renderStock(["stock.view", "stock.adjust", "stock.move"], { activeModuleId: "stock-counts" });
-    await screen.findByText(/Cable USB/);
+    fireEvent.click(await screen.findByLabelText("Incluir artículos sin stock"));
+    await screen.findByText("Cable USB");
     const search = screen.getByLabelText("Producto a contar");
     const selectProduct = async (name: string) => {
       fireEvent.focus(search);

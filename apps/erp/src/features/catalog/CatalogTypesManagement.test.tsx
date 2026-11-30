@@ -143,7 +143,7 @@ describe("administración de tipos", () => {
     mock.rpc.mockResolvedValue({ data: "type-base", error: null });
     mount();
     await screen.findByText("Funda");
-    fireEvent.click(screen.getByRole("button", { name: "Editar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Editar Funda" }));
     expect(screen.getByLabelText("Plantilla")).toBeDisabled();
     fireEvent.change(screen.getByLabelText("Nombre"), { target: { value: "Fundas" } });
     fireEvent.click(screen.getByRole("button", { name: "Guardar" }));
@@ -164,9 +164,20 @@ describe("administración de tipos", () => {
     mock.rpc.mockResolvedValue({ data: { success: false, active_products: 3 }, error: null });
     mount();
     await screen.findByText("Repuesto");
-    fireEvent.click(screen.getByRole("button", { name: "Dar de baja" }));
+    fireEvent.click(screen.getByRole("button", { name: "Dar de baja Repuesto" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirmar" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("3 productos activos");
     expect(mock.rpc).toHaveBeenCalledWith("deactivate_catalog_type", { p_id: "type-1" });
+  });
+
+  it("cambia de recurso con pestañas y muestra el título de alta correspondiente", async () => {
+    mount();
+    await screen.findByText("Repuesto");
+    expect(screen.getByRole("heading", { name: "Crear tipo" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Marcas" }));
+    expect(screen.getByRole("tab", { name: "Marcas" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("heading", { name: "Crear marca" })).toBeInTheDocument();
+    expect(screen.getByText("No hay marcas registradas.")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Plantilla")).not.toBeInTheDocument();
   });
 });

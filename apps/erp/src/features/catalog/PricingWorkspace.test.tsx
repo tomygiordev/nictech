@@ -114,4 +114,12 @@ describe("PricingWorkspace", () => {
     expect(screen.getByRole("columnheader", { name: "Tipo de cambio" })).toBeInTheDocument();
     expect(screen.getByLabelText("Tipo de cambio a moneda base (obligatorio)")).toBeInTheDocument();
   });
+
+  it("ubica la grilla de precios por producto antes del historial de tipos de cambio", async () => {
+    mock.rpc.mockResolvedValue({ data: { total: 0, can_view_cost: true, rows: [] }, error: null });
+    renderWorkspace();
+    const grid = await screen.findByLabelText("Precios por producto");
+    const history = screen.getByRole("heading", { name: "Historial de tipos de cambio" });
+    expect(grid.compareDocumentPosition(history) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
 });

@@ -36,6 +36,9 @@ import { fetchDashboardMetrics, type DashboardMetrics, type DashboardRange } fro
 
 export interface DashboardOverviewProps {
   onSelectModule: (moduleId: ErpModuleId) => void;
+  /** Abre Reparaciones con el modal de ingreso ya abierto. Sin él, el acceso solo navega. */
+  onNewRepair?: () => void;
+  onNewProduct?: () => void;
 }
 
 type PeriodType = "year" | "6m" | "month" | "30d";
@@ -178,7 +181,7 @@ async function fetchRecentRepairs(signal: AbortSignal) {
   });
 }
 
-export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onSelectModule }) => {
+export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onSelectModule, onNewRepair, onNewProduct }) => {
   const { session, branchIds, permissions, hasPermission } = useErpAuth();
   const visibleModules = useNavigationVisibility();
   const moduleUnavailableReason = (id: ErpModuleId): string | undefined => {
@@ -575,7 +578,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onSelectMo
                 className="quick-action-tile"
                 disabled={Boolean(moduleUnavailableReason("repairs"))}
                 title={moduleUnavailableReason("repairs")}
-                onClick={() => onSelectModule("repairs")}
+                onClick={() => (onNewRepair ?? (() => onSelectModule("repairs")))()}
               >
                 <div className="tile-icon">
                   <Wrench size={20} />
@@ -588,7 +591,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onSelectMo
                 className="quick-action-tile"
                 disabled={Boolean(moduleUnavailableReason("catalog"))}
                 title={moduleUnavailableReason("catalog")}
-                onClick={() => onSelectModule("catalog")}
+                onClick={() => (onNewProduct ?? (() => onSelectModule("catalog")))()}
               >
                 <div className="tile-icon">
                   <Package size={20} />

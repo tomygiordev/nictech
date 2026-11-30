@@ -1,30 +1,21 @@
 import { useContext, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import {
+  AlertTriangle, Coins, Download, Hash, Percent, Printer, TrendingUp, Wallet, type LucideIcon,
+} from "lucide-react";
 import type { ErpModuleId } from "@nictech/domain";
 import { ErpAuthContext } from "../../auth/ErpAuthContext";
-import { WorkspaceHeader, WorkspaceModuleTabs } from "../../components/erp/WorkspaceUi";
+import {
+  FeedbackAlert, KpiCard, StatePanel, WorkspaceHeader, WorkspaceModuleTabs, type KpiCardProps,
+} from "../../components/erp/WorkspaceUi";
+import { formatDate } from "../../lib/formatters";
 import { fetchReport, listReportOptions, type ReportData, type ReportId } from "./api";
-import { formatReportRowCell, formatReportValue, REPORT_METADATA } from "./metadata";
+import { buildChartModel } from "./chartModel";
+import { formatReportRowCell, formatReportValue, REPORT_METADATA, type ColumnFormat, type ReportColumnDef } from "./metadata";
+import { REPORT_GROUPS, getReportEntry } from "./reportCatalog";
+import { ReportChart } from "./ReportChart";
 import { getBirthdayRange, getDateShortcut, serializeCsv, type DateShortcut } from "./utils";
-
-const groups: { title: string; reports: { label: string; id: ReportId }[] }[] = [
-  { title: "Ventas y cobros", reports: [
-    { label: "Ventas", id: "sales" }, { label: "Ranking de productos", id: "product_ranking" },
-    { label: "Cobros", id: "collections" },
-  ] },
-  { title: "Stock", reports: [{ label: "Stock por categoría", id: "stock" }] },
-  { title: "Compras y proveedores", reports: [{ label: "Compras", id: "purchases" },
-    { label: "Pagos a proveedores", id: "supplier_payments" }] },
-  { title: "Caja y egresos", reports: [
-    { label: "Ingresos y egresos", id: "cash_flow" }, { label: "Cajas", id: "cash" },
-  ] },
-  { title: "Resultados", reports: [{ label: "Beneficio, markup y margen", id: "profitability" },
-    { label: "Estado de resultados", id: "income_statement" },
-    { label: "Comparativo mensual", id: "monthly_comparison" }, { label: "Envíos", id: "shipping" }] },
-  { title: "Clientes", reports: [{ label: "Cumpleaños", id: "birthdays" },
-    { label: "Presupuestos", id: "quotes" }] },
-  { title: "Taller", reports: [{ label: "Órdenes de taller", id: "workshop" }] },
-];
+import "./reports.css";
 
 function printReport(element: HTMLElement): void {
   const frame = document.createElement("iframe");
@@ -39,7 +30,12 @@ function printReport(element: HTMLElement): void {
   doc.close();
   const style = doc.createElement("style");
   style.textContent = "body{font:12px Arial;color:#000}table{border-collapse:collapse;width:100%}" +
-    "td,th{border:1px solid #888;padding:5px;text-align:left}svg{max-height:150px}";
+    "td,th{border:1px solid #888;padding:5px;text-align:left}td.num,th.num{text-align:right}" +
+    "svg{max-height:150px}.reports-kpi-grid{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}" +
+    ".flow-kpi-card{border:1px solid #888;padding:4px 8px}.flow-kpi-card__icon-box{display:none}" +
+    ".flow-kpi-card__label{display:block;font-size:10px}.flow-kpi-card__sub{display:none}" +
+    ".total-row td{font-weight:700}[data-print-hide]{display:none}" +
+    ".flow-card__title::before{display:none}.flow-card__header{margin:8px 0}";
   doc.head.appendChild(style);
   doc.body.appendChild(element.cloneNode(true));
   target.addEventListener("afterprint", () => frame.remove(), { once: true });
@@ -48,96 +44,157 @@ function printReport(element: HTMLElement): void {
   target.print();
 }
 
+type KpiVisual = { icon: LucideIcon; variant: NonNullable<KpiCardProps["iconVariant"]> };
+
+const PROFIT_KEYS = new Set(["profit", "result", "gross_margin", "net", "margin", "markup", "conversion", "approved"]);
+const ALERT_KEYS = new Set(["overdue", "missing", "low_stock", "excluded", "rejected", "difference"]);
+const COST_KEYS = new Set(["cost", "goods_cost", "parts_cost", "labor_cost", "shipping_cost", "expenses", "surcharge"]);
+
+function kpiVisual(kpi: ReportColumnDef): KpiVisual {
+  if (ALERT_KEYS.has(kpi.key)) return { icon: AlertTriangle, variant: "rose" };
+  if (PROFIT_KEYS.has(kpi.key)) return { icon: kpi.format === "percent" ? Percent : TrendingUp, variant: "green" };
+  if (COST_KEYS.has(kpi.key)) return { icon: Coins, variant: "amber" };
+  if (kpi.format === "currency") return { icon: Wallet, variant: "navy" };
+  if (kpi.format === "percent") return { icon: Percent, variant: "purple" };
+  return { icon: Hash, variant: "steel" };
+}
+
+const kpiSublabel = (format: ColumnFormat, id: ReportId): string => {
+  if (id === "stock") return "Stock actual";
+  if (format === "currency") return "Total del período";
+  if (format === "percent") return "Sobre el período";
+  return "Acumulado del período";
+};
+
+const isNumeric = (format: ColumnFormat) => format !== "text" && format !== "date";
+
+function periodText(id: ReportId, range: { from: string; to: string }): string {
+  if (id === "stock") return "Stock actual";
+  if (id === "monthly_comparison") return `12 meses hasta ${range.to.slice(0, 7)}`;
+  return `${formatDate(range.from)} — ${formatDate(range.to)}`;
+}
+
 function ReportView({ data, id }: { data: ReportData; id: ReportId }) {
   const meta = REPORT_METADATA[id];
-  const monthly = Boolean(meta.monthlyAggregate);
-  const chartColumn = meta.chartKey ? meta.columns.find((column) => column.key === meta.chartKey) ?? null : null;
-  const monthlyValues = new Map<string, number>();
-  if (monthly) {
-    data.rows.forEach((row) => {
-      const month = String(row.month ?? "");
-      monthlyValues.set(month, (monthlyValues.get(month) ?? 0) + Number(row.revenue ?? 0));
-    });
-  }
-  const chartRows: ReportData["rows"] = monthly
-    ? [...monthlyValues].map(([month, revenue]) => ({ month, revenue }))
-    : data.rows.slice(0, 10);
-  const chartKey = chartColumn?.key ?? "";
-  const maximum = Math.max(1, ...chartRows.map((row) => Number(row[chartKey]) || 0));
+  const chart = useMemo(() => buildChartModel(id, data), [id, data]);
   const hasTotals = Object.keys(data.totals).length > 0;
+  const entry = getReportEntry(id);
 
   return <>
-    <div className="reports-kpis">
-      {meta.kpis.map((kpi) => (
-        <div className="flow-card reports-kpi" key={kpi.key}>
-          <span>{kpi.label}</span>
-          <strong>{formatReportValue(data.kpis[kpi.key], kpi.format)}</strong>
-        </div>
-      ))}
-    </div>
-    {chartColumn && data.rows.length > 0 && (
-      <svg className="reports-chart" viewBox="0 0 600 120" role="img" aria-label={`Gráfico de ${chartColumn.label}`}>
-        {chartRows.slice(0, monthly ? 12 : 10).map((row, index) => {
-          const barHeight = Math.max(0, Number(row[chartColumn.key]) || 0) / maximum * 100;
+    {meta.kpis.length > 0 && (
+      <div className="reports-kpi-grid">
+        {meta.kpis.map((kpi) => {
+          const visual = kpiVisual(kpi);
           return (
-            <rect key={index} x={index * (monthly ? 50 : 60) + 4} y={110 - barHeight}
-              width={monthly ? 40 : 48} height={barHeight} />
+            <KpiCard
+              key={kpi.key}
+              icon={visual.icon}
+              iconVariant={visual.variant}
+              label={kpi.label}
+              value={formatReportValue(data.kpis[kpi.key], kpi.format)}
+              sublabel={kpiSublabel(kpi.format, id)}
+            />
           );
         })}
-      </svg>
+      </div>
     )}
-    <div className="reports-table-wrap">
-      <table className="reports-table">
-        <thead>
-          <tr>
-            {meta.columns.map((column) => <th key={column.key}>{column.label}</th>)}
-            {meta.hasWhatsAppAction && <th>Contacto</th>}
-          </tr>
-        </thead>
-        <tbody>
-          {data.rows.map((row, index) => (
-            <tr key={index}>
-              {meta.columns.map((column) => (
-                <td key={column.key}>{formatReportRowCell(column, row, meta)}</td>
-              ))}
-              {meta.hasWhatsAppAction && (
-                <td>
-                  {typeof row.phone === "string" && row.phone.replace(/\D/g, "") && (
-                    <a href={`https://wa.me/${row.phone.replace(/\D/g, "")}`} target="_blank" rel="noopener noreferrer">
-                      WhatsApp
-                    </a>
+    {chart.kind === "chart" && (
+      <section className="flow-card" aria-labelledby="reports-chart-title">
+        <div className="flow-card__header">
+          <div>
+            <h3 className="flow-card__title" id="reports-chart-title">{entry.label}</h3>
+            <p className="flow-card__subtitle">
+              {chart.model.title === "Composición" ? "Composición del resultado del período" : `${chart.model.title} por período`}
+            </p>
+          </div>
+        </div>
+        <ReportChart model={chart.model} />
+      </section>
+    )}
+    {chart.kind === "mixed-currency" && (
+      <p className="reports-chart-note" data-print-hide>
+        Hay importes en más de una moneda: se omite el gráfico para no mezclar monedas. Revisá el detalle de la tabla.
+      </p>
+    )}
+    <section className="flow-card" aria-labelledby="reports-table-title">
+      <div className="flow-card__header">
+        <div>
+          <h3 className="flow-card__title" id="reports-table-title">Detalle</h3>
+          <p className="flow-card__subtitle">
+            {data.rows.length === 1 ? "1 registro" : `${data.rows.length} registros`}
+          </p>
+        </div>
+      </div>
+      {data.rows.length === 0 ? (
+        <StatePanel
+          type="empty"
+          title="Sin datos"
+          message="No hay datos para los filtros seleccionados."
+        />
+      ) : (
+        <div className="flow-table-wrapper">
+          <table className="flow-table flow-table--dense reports-table">
+            <thead>
+              <tr>
+                {meta.columns.map((column) => (
+                  <th key={column.key} className={isNumeric(column.format) ? "num" : undefined}>{column.label}</th>
+                ))}
+                {meta.hasWhatsAppAction && <th>Contacto</th>}
+              </tr>
+            </thead>
+            <tbody>
+              {data.rows.map((row, index) => (
+                <tr key={index}>
+                  {meta.columns.map((column) => (
+                    <td key={column.key} className={isNumeric(column.format) ? "num" : undefined}>
+                      {formatReportRowCell(column, row, meta)}
+                    </td>
+                  ))}
+                  {meta.hasWhatsAppAction && (
+                    <td>
+                      {typeof row.phone === "string" && row.phone.replace(/\D/g, "") && (
+                        <a
+                          className="reports-whatsapp"
+                          href={`https://wa.me/${row.phone.replace(/\D/g, "")}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          WhatsApp
+                        </a>
+                      )}
+                    </td>
                   )}
-                </td>
-              )}
-            </tr>
-          ))}
-        </tbody>
-        {hasTotals && (
-          <tfoot>
-            <tr>
-              {meta.columns.map((column, index) => {
-                if (index === 0) {
-                  if (column.key in data.totals) {
-                    return <td key={column.key}>{`Total: ${formatReportValue(data.totals[column.key], column.format)}`}</td>;
-                  }
-                  if (id === "birthdays" && "customers" in data.totals) {
-                    return <td key={column.key}>{`Total: ${formatReportValue(data.totals.customers, "number")}`}</td>;
-                  }
-                  return <td key={column.key}>Total</td>;
-                }
-                return (
-                  <td key={column.key}>
-                    {column.key in data.totals ? formatReportValue(data.totals[column.key], column.format) : ""}
-                  </td>
-                );
-              })}
-              {meta.hasWhatsAppAction && <td />}
-            </tr>
-          </tfoot>
-        )}
-      </table>
-    </div>
-    {data.rows.length === 0 && <p>No hay datos para los filtros seleccionados.</p>}
+                </tr>
+              ))}
+            </tbody>
+            {hasTotals && (
+              <tfoot>
+                <tr className="total-row">
+                  {meta.columns.map((column, index) => {
+                    const className = isNumeric(column.format) ? "num" : undefined;
+                    if (index === 0) {
+                      if (column.key in data.totals) {
+                        return <td key={column.key} className={className}>{`Total: ${formatReportValue(data.totals[column.key], column.format)}`}</td>;
+                      }
+                      if (id === "birthdays" && "customers" in data.totals) {
+                        return <td key={column.key}>{`Total: ${formatReportValue(data.totals.customers, "number")}`}</td>;
+                      }
+                      return <td key={column.key}>Total</td>;
+                    }
+                    return (
+                      <td key={column.key} className={className}>
+                        {column.key in data.totals ? formatReportValue(data.totals[column.key], column.format) : ""}
+                      </td>
+                    );
+                  })}
+                  {meta.hasWhatsAppAction && <td />}
+                </tr>
+              </tfoot>
+            )}
+          </table>
+        </div>
+      )}
+    </section>
   </>;
 }
 
@@ -154,10 +211,8 @@ export function ReportsWorkspace({
   const [branchId, setBranchId] = useState("");
   const [categoryId, setCategoryId] = useState("");
   const printable = useRef<HTMLDivElement>(null);
-  const title = useMemo(
-    () => groups.flatMap((group) => group.reports).find((report) => report.id === id)?.label ?? "Informe",
-    [id],
-  );
+  const entry = getReportEntry(id);
+  const title = entry.label;
   const categorySupported = !["collections", "cash", "cash_flow", "supplier_payments", "shipping",
     "income_statement", "birthdays", "quotes", "workshop"].includes(id);
   const filters = {
@@ -173,10 +228,11 @@ export function ReportsWorkspace({
     const allowed = new Set(auth.branchIds);
     return branches.filter((branch) => allowed.has(branch.id));
   }, [auth, options.data?.branches]);
+  const validRange = Boolean(range.from && range.to && range.from <= range.to);
   const report = useQuery({
     queryKey: ["erp", "reports", id, filters],
     queryFn: () => fetchReport(id, filters),
-    enabled: Boolean(range.from && range.to && range.from <= range.to),
+    enabled: validRange,
   });
   const download = () => {
     if (!report.data) return;
@@ -206,10 +262,16 @@ export function ReportsWorkspace({
   const shortcuts: [DateShortcut, string][] = [
     ["today", "Hoy"], ["thisMonth", "Este mes"], ["lastMonth", "Mes anterior"], ["thisYear", "Este año"],
   ];
+  const sameRange = (candidate: { from: string; to: string }) =>
+    candidate.from === range.from && candidate.to === range.to;
+  const pill = (active: boolean) => `btn-pill${active ? " btn-pill--active" : ""}`;
+  const period = periodText(id, range);
+  const excluded = report.data?.totals.excluded;
 
-  return <section className="reports-workspace">
+  return <section className="flow-dashboard reports-workspace">
     <WorkspaceHeader
       title="Informes"
+      badge={period}
       description="Consultá ventas, stock, compras, caja, resultados, clientes y taller."
     />
     {onSelectModule && (
@@ -219,100 +281,142 @@ export function ReportsWorkspace({
         onSelectModule={onSelectModule}
       />
     )}
-    <div className="reports-layout">
-      <nav className="flow-card reports-catalog" aria-label="Catálogo de informes">
-        {groups.map((group) => (
-          <div key={group.title}>
-            <h3>{group.title}</h3>
-            {group.reports.map((entry) => (
-              <button
-                key={entry.label}
-                type="button"
-                aria-current={entry.id === id ? "page" : undefined}
-                onClick={() => {
-                  setId(entry.id);
-                  if (entry.id === "birthdays") setRange(getBirthdayRange("month"));
-                }}
-              >
-                {entry.label}
-              </button>
-            ))}
+    <div className="system-settings-layout reports-layout">
+      <nav className="flow-card system-settings-nav reports-nav" aria-label="Catálogo de informes">
+        {REPORT_GROUPS.map((group) => (
+          <div key={group.title} role="group" aria-label={group.title}>
+            <h3 className="reports-nav__group">{group.title}</h3>
+            {group.reports.map((item) => {
+              const Icon = item.icon;
+              const selected = item.id === id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-label={item.label}
+                  aria-current={selected ? "page" : undefined}
+                  className={`system-settings-nav__item ${selected ? "is-active" : ""}`}
+                  onClick={() => {
+                    setId(item.id);
+                    if (item.id === "birthdays") setRange(getBirthdayRange("month"));
+                  }}
+                >
+                  <Icon size={17} aria-hidden="true" />
+                  <span className="system-settings-nav__text">
+                    <strong>{item.label}</strong>
+                    <small>{item.hint}</small>
+                  </span>
+                </button>
+              );
+            })}
           </div>
         ))}
       </nav>
-      <main className="reports-main">
-        <div className="flow-card reports-filters">
+      <main className="reports-content">
+        <section className="flow-card" aria-labelledby="reports-filters-title">
+          <div className="flow-card__header">
+            <div>
+              <h3 className="flow-card__title" id="reports-filters-title">Filtros</h3>
+              <p className="flow-card__subtitle">Elegí el período y el alcance del informe</p>
+            </div>
+            <div className="flow-card__tools">
+              <button className="btn-secondary" type="button" disabled={!report.data} onClick={download}>
+                <Download size={15} aria-hidden="true" /> Exportar CSV
+              </button>
+              <button
+                className="btn-secondary"
+                type="button"
+                disabled={!report.data}
+                onClick={() => { if (printable.current) printReport(printable.current); }}
+              >
+                <Printer size={15} aria-hidden="true" /> Imprimir
+              </button>
+            </div>
+          </div>
           <div className="reports-shortcuts">
             {shortcuts.map(([shortcut, text]) => (
-              <button className="btn-pill" type="button" key={shortcut} onClick={() => setRange(getDateShortcut(shortcut))}>
+              <button
+                className={pill(sameRange(getDateShortcut(shortcut)))}
+                type="button"
+                key={shortcut}
+                onClick={() => setRange(getDateShortcut(shortcut))}
+              >
                 {text}
               </button>
             ))}
-          </div>
-          <label>
-            Desde
-            <input type="date" value={range.from} onChange={(event) => setRange({ ...range, from: event.target.value })} />
-          </label>
-          <label>
-            Hasta
-            <input type="date" value={range.to} onChange={(event) => setRange({ ...range, to: event.target.value })} />
-          </label>
-          {id === "birthdays" && (
-            <div className="reports-shortcuts">
-              <button type="button" className="btn-pill" onClick={() => setRange(getBirthdayRange("week"))}>Esta semana</button>
-              <button type="button" className="btn-pill" onClick={() => setRange(getBirthdayRange("month"))}>
-                Este mes completo
-              </button>
-            </div>
-          )}
-          <label>
-            Sucursal
-            <select disabled={id === "birthdays"} value={branchId} onChange={(event) => setBranchId(event.target.value)}>
-              <option value="">Todas</option>
-              {visibleBranches.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-            </select>
-          </label>
-          <label>
-            Categoría
-            <select disabled={!categorySupported} value={categoryId} onChange={(event) => setCategoryId(event.target.value)}>
-              <option value="">Todas</option>
-              {options.data?.categories.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-            </select>
-          </label>
-          {options.isError && <p role="alert">No se pudieron cargar las opciones de filtros.</p>}
-          {range.from > range.to && <p role="alert">La fecha inicial debe ser anterior a la final.</p>}
-        </div>
-        <div className="reports-actions">
-          <button className="btn-secondary" type="button" disabled={!report.data} onClick={download}>Exportar CSV</button>
-          <button
-            className="btn-secondary"
-            type="button"
-            disabled={!report.data}
-            onClick={() => { if (printable.current) printReport(printable.current); }}
-          >
-            Imprimir
-          </button>
-        </div>
-        <div ref={printable}>
-          <h2>{title}</h2>
-          {id === "income_statement" && (
-            <p>
-              Los movimientos sin conversión quedan excluidos. No incluye cuentas a pagar ajenas a mercadería,
-              asientos contables manuales ni intereses o mora de financiación.
-            </p>
-          )}
-          {id === "income_statement" && typeof report.data?.totals.excluded === "number"
-            && report.data.totals.excluded > 0 && (
-              <p role="alert">
-                Se excluyeron {report.data.totals.excluded} registros sin conversión a moneda base.
-              </p>
+            {id === "birthdays" && (
+              <>
+                <button type="button" className={pill(sameRange(getBirthdayRange("week")))}
+                  onClick={() => setRange(getBirthdayRange("week"))}>Esta semana</button>
+                <button type="button" className={pill(sameRange(getBirthdayRange("month")))}
+                  onClick={() => setRange(getBirthdayRange("month"))}>Este mes completo</button>
+              </>
             )}
-          <p>
-            {id === "stock" ? "Stock actual" : id === "monthly_comparison"
-              ? `12 meses hasta ${range.to.slice(0, 7)}` : `${range.from} — ${range.to}`}
-          </p>
-          {report.isLoading && <p>Cargando informe…</p>}
-          {report.isError && <p role="alert">No se pudo cargar el informe.</p>}
+          </div>
+          <div className="reports-filter-grid">
+            <label className="erp-form-group">
+              <span className="erp-form-label">Desde</span>
+              <input className="erp-form-input" type="date" value={range.from}
+                onChange={(event) => setRange({ ...range, from: event.target.value })} />
+            </label>
+            <label className="erp-form-group">
+              <span className="erp-form-label">Hasta</span>
+              <input className="erp-form-input" type="date" value={range.to}
+                onChange={(event) => setRange({ ...range, to: event.target.value })} />
+            </label>
+            <label className="erp-form-group">
+              <span className="erp-form-label">Sucursal</span>
+              <select className="erp-form-input" disabled={id === "birthdays"} value={branchId}
+                onChange={(event) => setBranchId(event.target.value)}>
+                <option value="">Todas</option>
+                {visibleBranches.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+              </select>
+            </label>
+            <label className="erp-form-group">
+              <span className="erp-form-label">Categoría</span>
+              <select className="erp-form-input" disabled={!categorySupported} value={categoryId}
+                onChange={(event) => setCategoryId(event.target.value)}>
+                <option value="">Todas</option>
+                {options.data?.categories.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+              </select>
+            </label>
+          </div>
+          {options.isError && <p className="reports-filter-error" role="alert">No se pudieron cargar las opciones de filtros.</p>}
+          {range.from > range.to && <p className="reports-filter-error" role="alert">La fecha inicial debe ser anterior a la final.</p>}
+        </section>
+        <div ref={printable} className="reports-content">
+          <div className="reports-notes">
+            <h2 className="flow-card__title">{title}</h2>
+            <p className="flow-card__subtitle">{period}</p>
+          </div>
+          {id === "income_statement" && (
+            <FeedbackAlert
+              type="info"
+              message="Cómo se calcula"
+              submessage="Los movimientos sin conversión quedan excluidos. No incluye cuentas a pagar ajenas a mercadería, asientos contables manuales ni intereses o mora de financiación."
+            />
+          )}
+          {id === "income_statement" && typeof excluded === "number" && excluded > 0 && (
+            <FeedbackAlert
+              type="warning"
+              message={`Se excluyeron ${excluded} registros sin conversión a moneda base.`}
+            />
+          )}
+          {!validRange && (
+            <StatePanel type="info" title="Rango de fechas inválido"
+              message="Corregí las fechas para ver el informe." />
+          )}
+          {validRange && report.isLoading && (
+            <StatePanel type="loading" title="Cargando informe" message="Cargando informe…" />
+          )}
+          {validRange && report.isError && (
+            <StatePanel
+              type="error"
+              title="No se pudo cargar el informe"
+              message="No se pudo cargar el informe. Probá de nuevo en unos segundos."
+              action={<button type="button" className="btn-secondary" onClick={() => void report.refetch()}>Reintentar</button>}
+            />
+          )}
           {report.data && <ReportView data={report.data} id={id} />}
         </div>
       </main>

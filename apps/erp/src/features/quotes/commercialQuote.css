@@ -1,0 +1,133 @@
+/* Nuevo presupuesto comercial: secciones con tarjeta, tabla de líneas y total destacado. */
+.commercial-quote {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.commercial-quote__fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.commercial-quote__section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--border-line);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+}
+.commercial-quote__head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.commercial-quote__title {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 700;
+}
+.commercial-quote__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.commercial-quote__results {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.commercial-quote__empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 24px 16px;
+  border: 1px dashed var(--border-line);
+  border-radius: 8px;
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+  text-align: center;
+}
+.commercial-quote__empty strong {
+  color: var(--text-main);
+}
+.commercial-quote__table-wrap {
+  min-width: 0;
+  overflow-x: auto;
+}
+.commercial-quote__table {
+  width: 100%;
+  table-layout: fixed;
+}
+.commercial-quote__table th:nth-child(2),
+.commercial-quote__table td:nth-child(2) {
+  width: 100px;
+}
+.commercial-quote__table th:nth-child(3),
+.commercial-quote__table td:nth-child(3) {
+  width: 130px;
+}
+.commercial-quote__table th:nth-child(4),
+.commercial-quote__table td:nth-child(4) {
+  width: 130px;
+}
+.commercial-quote__table th:nth-child(5),
+.commercial-quote__table td:nth-child(5) {
+  width: 52px;
+}
+.commercial-quote__table td {
+  vertical-align: top;
+}
+.commercial-quote__table .erp-form-input {
+  width: 100%;
+}
+.commercial-quote__table td:nth-child(4) {
+  padding-top: 14px;
+}
+.commercial-quote__error {
+  display: block;
+  margin-top: 4px;
+  color: var(--rose-text);
+  font-size: 0.75rem;
+}
+.commercial-quote__total {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--brand-border);
+  border-radius: 10px;
+  background: var(--brand-soft);
+}
+.commercial-quote__total span {
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.commercial-quote__total strong {
+  font-size: 1.375rem;
+  font-weight: 800;
+}
+@media (max-width: 640px) {
+  .commercial-quote__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .commercial-quote__table {
+    min-width: 560px;
+  }
+}

@@ -9,6 +9,7 @@ import { SystemWorkspace } from "./SystemWorkspace";
 import {
   getOrganizationProfile,
   listBranches,
+  listLocations,
   listRoleAssignmentAccess,
   listRoleEditorData,
   listRolesAndAssignments,
@@ -23,6 +24,7 @@ vi.mock("./api", async (importOriginal) => {
   return {
     ...actual,
     listBranches: vi.fn(),
+    listLocations: vi.fn(),
     listSystemUsers: vi.fn(),
     listSystemSettings: vi.fn(),
     listRolesAndAssignments: vi.fn(),
@@ -132,6 +134,7 @@ beforeEach(() => {
   vi.mocked(listBranches).mockResolvedValue([
     { id: "br-1", code: "CENTRAL", name: "Casa Central", phone: "11-5555-0000", is_active: true },
   ]);
+  vi.mocked(listLocations).mockResolvedValue([]);
   vi.mocked(listSystemUsers).mockResolvedValue([]);
   vi.mocked(listSystemSettings).mockResolvedValue([]);
   vi.mocked(getOrganizationProfile).mockResolvedValue({
@@ -287,5 +290,43 @@ describe("SystemWorkspace", () => {
       expect(screen.getByText("Sin rol asignado")).toBeInTheDocument();
     });
     expect(screen.queryByText("Super Admin")).not.toBeInTheDocument();
+  });
+
+  it("muestra por sucursal sus ubicaciones, tipo, stock web y KPIs", async () => {
+    vi.mocked(listLocations).mockResolvedValue([
+      {
+        id: "loc-1",
+        branch_id: "br-1",
+        code: "DEP",
+        name: "Depósito principal",
+        kind: "warehouse",
+        allows_sale: true,
+        contributes_to_web_stock: true,
+        is_active: true,
+      },
+      {
+        id: "loc-2",
+        branch_id: "br-1",
+        code: "CUAR",
+        name: "Cuarentena de canjes",
+        kind: "quarantine",
+        allows_sale: false,
+        contributes_to_web_stock: false,
+        is_active: true,
+      },
+    ]);
+    renderWorkspace("locations");
+    const branch = await screen.findByRole("region", { name: "Sucursal Casa Central" });
+    expect(await within(branch).findByText("Depósito principal")).toBeInTheDocument();
+    expect(within(branch).getByText("Cuarentena")).toBeInTheDocument();
+    expect(within(branch).getByText("Publica")).toBeInTheDocument();
+    expect(within(branch).getByText("No publica")).toBeInTheDocument();
+    expect(screen.getByText("Publican stock web")).toBeInTheDocument();
+    expect(screen.getByText("2 ubicaciones")).toBeInTheDocument();
+  });
+
+  it("explica una sucursal sin ubicaciones", async () => {
+    renderWorkspace("locations");
+    expect(await screen.findByText("Sin ubicaciones")).toBeInTheDocument();
   });
 });

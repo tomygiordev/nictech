@@ -47,7 +47,7 @@
             "destination": "/erp/index.html"
         },
         {
-            "source": "/erp/((?!assets(?:/|$)|brand(?:/|$)|index\\.html$|Manual_Operativo_ERP_NicTech\\.(?:html|pdf)$).*)",
+            "source": "/erp/((?!assets(?:/|$)|brand(?:/|$)|index\\.html$|Manual_Operativo_ERP_Nictech\\.(?:html|pdf)$).*)",
             "destination": "/erp/index.html"
         },
         {

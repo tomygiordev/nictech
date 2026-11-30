@@ -1,4 +1,4 @@
-import React, { Suspense, useEffect, useId, useMemo, useRef, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import {
   type ErpArea,
@@ -649,12 +649,19 @@ const ModuleContent: React.FC<{
 }> = ({ moduleId, onSelectModule, canRegisterPurchase }) => {
   const [quoteRepairId, setQuoteRepairId] = useState<string | null>(null);
   const [openDirectPurchase, setOpenDirectPurchase] = useState(false);
+  const [openRepairIntake, setOpenRepairIntake] = useState(false);
+  const [openProductCreate, setOpenProductCreate] = useState(false);
+  const handleProductCreateHandled = useCallback(() => setOpenProductCreate(false), []);
   const activeModule = getErpModuleById(moduleId) ?? ERP_MODULES[0];
 
   const renderModuleBody = () => {
     switch (moduleId) {
       case "dashboard":
-        return <DashboardOverview onSelectModule={onSelectModule} />;
+        return <DashboardOverview
+          onSelectModule={onSelectModule}
+          onNewRepair={() => { setOpenRepairIntake(true); onSelectModule("repairs"); }}
+          onNewProduct={() => { setOpenProductCreate(true); onSelectModule("catalog"); }}
+        />;
       case "pos":
         return <PosWorkspace />;
       case "sales":
@@ -674,6 +681,8 @@ const ModuleContent: React.FC<{
           <CatalogWorkspace
             activeModuleId={moduleId}
             onSelectModule={onSelectModule}
+            initialCreateOpen={openProductCreate}
+            onCreateHandled={handleProductCreateHandled}
             onRegisterPurchase={
               canRegisterPurchase
                 ? () => {
@@ -706,6 +715,8 @@ const ModuleContent: React.FC<{
           activeModuleId={moduleId}
           onSelectModule={onSelectModule}
           onCreateQuote={(repairId) => { setQuoteRepairId(repairId); onSelectModule("quotes"); }}
+          initialIntakeOpen={openRepairIntake}
+          onIntakeHandled={() => setOpenRepairIntake(false)}
         />;
       case "pc-builds":
         return <PcBuildsWorkspace />;

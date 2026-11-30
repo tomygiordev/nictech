@@ -5,9 +5,11 @@ type Props = {
   files: File[];
   onChange: (files: File[]) => void;
   existingCount?: number;
+  /** Sin fieldset ni título propio: el contenedor ya rotula la sección. */
+  embedded?: boolean;
 };
 
-export function RepairPhotosField({ files, onChange, existingCount = 0 }: Props) {
+export function RepairPhotosField({ files, onChange, existingCount = 0, embedded = false }: Props) {
   const [error, setError] = useState("");
   const [urls, setUrls] = useState<string[]>([]);
   const [dragging, setDragging] = useState(false);
@@ -37,9 +39,10 @@ export function RepairPhotosField({ files, onChange, existingCount = 0 }: Props)
     addFiles(Array.from(event.dataTransfer.files));
   };
 
+  const Wrapper = embedded ? "div" : "fieldset";
   return (
-    <fieldset className="repair-section repair-photos">
-      <legend className="repair-section__title">Fotos del equipo</legend>
+    <Wrapper className={embedded ? "repair-photos" : "repair-section repair-photos"}>
+      {!embedded && <legend className="repair-section__title">Fotos del equipo</legend>}
       <label
         className={`repair-photos__drop${dragging ? " is-dragging" : ""}`}
         onDragOver={(event) => {
@@ -86,6 +89,6 @@ export function RepairPhotosField({ files, onChange, existingCount = 0 }: Props)
           </div>
         ))}
       </div>
-    </fieldset>
+    </Wrapper>
   );
 }

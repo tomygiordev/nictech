@@ -165,6 +165,8 @@ export const PricingWorkspace: React.FC<PricingWorkspaceProps> = ({ onSelectModu
         <KpiCard icon={CheckCircle2} iconVariant="dark" label="Permiso de edición" value={canManage ? "Sí" : "No"} trend={{ text: canManage ? "Habilitado" : "Restringido", positive: canManage }} sublabel="Tu rol define si podés registrar tipos de cambio y promociones" />
       </div>
 
+      {hasPermission("pricing.view") && <PriceGridPanel />}
+
       <div className="flow-card">
         <div className="flow-card__header" style={{ flexWrap: "wrap", gap: "12px" }}>
           <div>
@@ -192,8 +194,6 @@ export const PricingWorkspace: React.FC<PricingWorkspaceProps> = ({ onSelectModu
           <div className="flow-table-wrapper"><table className="flow-table"><thead><tr><th>Moneda</th><th className="num">Tipo de cambio</th><th>Fuente</th><th>Fecha de vigencia</th><th>Registrado</th><th>Referencia</th></tr></thead><tbody>{snapshots.map((snapshot) => <tr key={snapshot.id}><td>{snapshot.quote_currency} / {snapshot.base_currency}</td><td className="num"><span className="amount-val">{formatCurrency(snapshot.rate_to_base, snapshot.base_currency || "ARS")}</span></td><td>{snapshot.source}</td><td className="nowrap">{formatDateTime(snapshot.quoted_at)}</td><td className="nowrap">{formatDateTime(snapshot.captured_at)}</td><td style={{ fontFamily: "monospace", fontSize: "11px" }}>{snapshot.id.slice(0, 8).toUpperCase()}</td></tr>)}</tbody></table></div>
         )}
       </div>
-
-      {hasPermission("pricing.view") && <PriceGridPanel />}
 
       <PromotionsPanel />
     </div>

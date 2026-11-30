@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const migrations = join(process.cwd(), "supabase", "migrations");
-const sql = readFileSync(join(migrations, "20261128170400_erp_web_checkout_reservations.sql"), "utf8");
+const sql = readFileSync(join(migrations, "20261128170400_erp_web_checkout_reservations.sql"), "utf8").replace(/\r\n/g, "\n");
 const functionBody = (name: string) => {
   const start = sql.indexOf(`create or replace function ${name}(`);
   expect(start, name).toBeGreaterThan(-1);

@@ -2,7 +2,9 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
+import { Plus, Power, PowerOff } from "lucide-react";
 import { z } from "zod";
+import "./payments.css";
 import { StatusPill } from "../../components/erp/WorkspaceUi";
 import { useErpAuth } from "../../auth/ErpAuthContext";
 import { useSetupStepGuard } from "../system/useSetupStepGuard";
@@ -73,9 +75,11 @@ export function PaymentSettings() {
 
   return (
     <div className="system-section-stack">
-      <section className="flow-card" aria-labelledby="payment-settings-title">
-        <h2 id="payment-settings-title" className="flow-card__title">Medios de pago</h2>
-        <p>Deshabilitar un medio impide usarlo en cobros nuevos, sin borrar los cobros anteriores.</p>
+      <section className="flow-card pay-section" aria-labelledby="payment-settings-title">
+        <div className="pay-section__header">
+          <h2 id="payment-settings-title" className="flow-card__title">Medios de pago</h2>
+          <p className="flow-card__subtitle">Deshabilitar un medio impide usarlo en cobros nuevos, sin borrar los cobros anteriores.</p>
+        </div>
         {!canRead && <p>No tenés permiso para consultar los medios de pago.</p>}
         {canRead && methods.isFetching && <p role="status">Cargando medios de pago…</p>}
         {methods.isError && <p role="alert">No se pudieron cargar los medios de pago.</p>}
@@ -87,23 +91,31 @@ export function PaymentSettings() {
               <tbody>{methods.data.map((method) => (
                 <tr key={method.id}>
                   <td>
-                    {method.name}{method.is_online_integration && <> <StatusPill variant="mint">Tienda online</StatusPill></>}
+                    <span className="pay-method-name">
+                      {method.name}{method.is_online_integration && <StatusPill variant="mint">Tienda online</StatusPill>}
+                    </span>
                   </td>
-                  <td>{method.code}</td><td>{method.is_active ? "Habilitado" : "Deshabilitado"}</td>
-                  {canManage && <td><button type="button" className="btn-secondary"
+                  <td>{method.code}</td>
+                  <td><span className={`pay-badge ${method.is_active ? "pay-badge--on" : "pay-badge--off"}`}>
+                    {method.is_active ? "Habilitado" : "Deshabilitado"}</span></td>
+                  {canManage && <td className="pay-method-row__actions"><button type="button" className="btn-secondary"
                     disabled={updating || isSubmitting || method.is_online_integration}
+                    aria-label={`${method.is_active ? "Deshabilitar" : "Habilitar"} ${method.name}`}
                     onClick={() => void toggle(method.id, !method.is_active)}>
-                    {method.is_active ? "Deshabilitar" : "Habilitar"} {method.name}
+                    {method.is_active ? <PowerOff size={14} aria-hidden="true" /> : <Power size={14} aria-hidden="true" />}
+                    {method.is_active ? "Deshabilitar" : "Habilitar"}
                   </button></td>}
                 </tr>
               ))}</tbody>
             </table>
           </div>
         )}
-        {canManage && !creating && <button type="button" className="btn-secondary" onClick={() => setCreating(true)}>
-          Nuevo medio de pago
-        </button>}
-        {canManage && creating && <form onSubmit={(event) => void submit(event)} noValidate>
+        {canManage && !creating && <div className="pay-footer">
+          <button type="button" className="btn-secondary" onClick={() => setCreating(true)}>
+            <Plus size={14} aria-hidden="true" />Nuevo medio de pago
+          </button>
+        </div>}
+        {canManage && creating && <form className="pay-form" onSubmit={(event) => void submit(event)} noValidate>
           <div className="system-setup-fields">
             <label htmlFor="payment-method-name">Nombre del medio</label>
             <input id="payment-method-name" className="flow-input" {...form.register("name")} />
