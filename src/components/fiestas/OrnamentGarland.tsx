@@ -1,65 +1,39 @@
-const TONES = {
-  cream: 'radial-gradient(circle at 32% 26%, #FFFCF4 0%, #F1E5CF 44%, #D3BE99 100%)',
-  red: 'radial-gradient(circle at 32% 26%, #CB5A61 0%, #972B32 46%, #570F14 100%)',
-  brass: 'radial-gradient(circle at 32% 26%, #F4DDA9 0%, #C59E49 46%, #856322 100%)',
-} as const;
-
-type Tone = keyof typeof TONES;
-
-interface Ornament {
-  size: number;
-  drop: number;
-  tone: Tone;
+interface OrnamentGarlandProps {
+  christmas: boolean;
 }
 
-/**
- * Esferas chicas colgadas del borde superior de la barra de Fiestas. Alturas y
- * tamaños desparejos a propósito: una fila pareja se lee como puntos.
- */
-const ORNAMENTS: Ornament[] = [
-  { size: 8, drop: 4, tone: 'cream' },
-  { size: 12, drop: 10, tone: 'red' },
-  { size: 9, drop: 6, tone: 'brass' },
-  { size: 14, drop: 11, tone: 'brass' },
-  { size: 8, drop: 5, tone: 'cream' },
-  { size: 11, drop: 8, tone: 'red' },
-  { size: 10, drop: 7, tone: 'cream' },
-  { size: 13, drop: 12, tone: 'cream' },
-  { size: 8, drop: 4, tone: 'brass' },
-  { size: 12, drop: 9, tone: 'brass' },
-  { size: 9, drop: 6, tone: 'red' },
-  { size: 13, drop: 10, tone: 'cream' },
-  { size: 9, drop: 5, tone: 'brass' },
-  { size: 11, drop: 8, tone: 'red' },
-];
+export const OrnamentGarland = ({ christmas }: OrnamentGarlandProps) => (
+  <svg
+    aria-hidden="true"
+    focusable="false"
+    viewBox="0 0 68 60"
+    className="h-auto w-11 shrink-0 max-[359px]:w-8 md:w-[68px]"
+    fill="none"
+  >
+    {christmas ? (
+      <g strokeLinecap="round" strokeLinejoin="round">
+        <path d="M4 25C19 14 35 9 62 9M19 18C30 20 45 17 56 13" stroke="#729483" strokeWidth="1.4" />
+        <path
+          d="m9 22 3-11m2 8 5-13m1 10 7-13m0 11 10-11m-2 9 12-9m-3 8 13-7m-4 6 11-4M10 22l14 1m-9-4 14 1m-8-4 16 1m-8-4 14 1m-5-3 13 1"
+          stroke="#8EAD92"
+          strokeWidth="1.1"
+        />
+      </g>
+    ) : (
+      <g stroke="#C59E49" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M33 11C24 0 15 2 17 8c1 5 9 5 16 3Zm0 0C42 0 51 2 49 8c-1 5-9 5-16 3Z" fill="#815E35" />
+        <path d="M33 11c-8 4-18 7-28 4m28-4c8 4 18 7 28 4" />
+      </g>
+    )}
 
-export const OrnamentGarland = () => {
-  return (
-    <div
-      aria-hidden="true"
-      className="pointer-events-none absolute inset-x-0 top-0 flex justify-between px-3 sm:px-6"
-    >
-      {ORNAMENTS.map((ornament, index) => (
-        <span
-          key={index}
-          className={`fiesta-ornament flex flex-col items-center ${index % 2 === 1 ? 'hidden sm:flex' : 'flex'}`}
-          style={{ animationDelay: `${index * 45}ms` }}
-        >
-          <span
-            className="w-px bg-[hsl(var(--fiesta-brass)/0.45)]"
-            style={{ height: ornament.drop }}
-          />
-          <span className="h-[2px] w-[3px] rounded-[1px] bg-[hsl(var(--fiesta-brass))]" />
-          <span
-            className="block rounded-full shadow-[inset_-1px_-2px_3px_rgba(0,0,0,0.26)]"
-            style={{
-              width: ornament.size,
-              height: ornament.size,
-              background: TONES[ornament.tone],
-            }}
-          />
-        </span>
-      ))}
-    </div>
-  );
-};
+    <g stroke="#E7CD9D" strokeLinecap="round" strokeLinejoin="round">
+      <path d={christmas ? 'M29 18v11m20-15v7' : 'M29 13v16m20-13v5'} />
+      <path d="M26 32v-3h6v3m14-8v-3h6v3" fill="#C59E49" />
+      <circle cx="49" cy="32" r="8" fill="#BF9857" />
+      <path d="M44 26c-4 4-3 8 0 11m10-11c4 4 3 8 0 11M49 25v14" stroke="#FBDFAC" strokeWidth=".8" />
+      <circle cx="29" cy="44" r="12" fill="#972B32" />
+      <path d="M18 40c5 2 17 2 22 0m-22 8c5-2 17-2 22 0" strokeWidth=".8" />
+      <path d="M29 39c0 3-2 5-5 5 3 0 5 2 5 5 0-3 2-5 5-5-3 0-5-2-5-5Z" fill="#E7CD9D" stroke="none" />
+    </g>
+  </svg>
+);
