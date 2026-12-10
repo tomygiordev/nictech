@@ -37,7 +37,9 @@ export const Layout = ({ children }: LayoutProps) => {
       <div
         className={cn(
           'overflow-hidden py-2 group',
-          fiesta.active ? 'bg-[hsl(var(--fiesta-red))]' : 'bg-gradient-to-r from-primary to-secondary',
+          fiesta.active
+            ? 'bg-[hsl(var(--fiesta-pine))] border-b border-[hsl(var(--fiesta-brass)/0.2)]'
+            : 'bg-gradient-to-r from-primary to-secondary',
         )}
         role="marquee"
         aria-label="Información destacada"

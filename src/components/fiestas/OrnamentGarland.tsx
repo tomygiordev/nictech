@@ -13,25 +13,24 @@ interface Ornament {
 }
 
 /**
- * Esferas colgadas del borde superior de la tarjeta de Fiestas. Alturas y
- * tamaños desparejos a propósito: una fila pareja se lee como puntos, no como
- * adornos colgados a mano.
+ * Esferas chicas colgadas del borde superior de la barra de Fiestas. Alturas y
+ * tamaños desparejos a propósito: una fila pareja se lee como puntos.
  */
 const ORNAMENTS: Ornament[] = [
-  { size: 13, drop: 9, tone: 'cream' },
-  { size: 26, drop: 34, tone: 'red' },
-  { size: 16, drop: 15, tone: 'brass' },
-  { size: 30, drop: 44, tone: 'brass' },
-  { size: 14, drop: 11, tone: 'cream' },
-  { size: 22, drop: 26, tone: 'red' },
-  { size: 18, drop: 19, tone: 'cream' },
-  { size: 28, drop: 40, tone: 'cream' },
-  { size: 12, drop: 8, tone: 'brass' },
-  { size: 24, drop: 29, tone: 'brass' },
-  { size: 14, drop: 12, tone: 'red' },
-  { size: 27, drop: 37, tone: 'cream' },
-  { size: 16, drop: 16, tone: 'brass' },
-  { size: 22, drop: 24, tone: 'red' },
+  { size: 8, drop: 4, tone: 'cream' },
+  { size: 12, drop: 10, tone: 'red' },
+  { size: 9, drop: 6, tone: 'brass' },
+  { size: 14, drop: 11, tone: 'brass' },
+  { size: 8, drop: 5, tone: 'cream' },
+  { size: 11, drop: 8, tone: 'red' },
+  { size: 10, drop: 7, tone: 'cream' },
+  { size: 13, drop: 12, tone: 'cream' },
+  { size: 8, drop: 4, tone: 'brass' },
+  { size: 12, drop: 9, tone: 'brass' },
+  { size: 9, drop: 6, tone: 'red' },
+  { size: 13, drop: 10, tone: 'cream' },
+  { size: 9, drop: 5, tone: 'brass' },
+  { size: 11, drop: 8, tone: 'red' },
 ];
 
 export const OrnamentGarland = () => {
@@ -50,9 +49,9 @@ export const OrnamentGarland = () => {
             className="w-px bg-[hsl(var(--fiesta-brass)/0.45)]"
             style={{ height: ornament.drop }}
           />
-          <span className="h-[3px] w-[4px] rounded-[1px] bg-[hsl(var(--fiesta-brass))]" />
+          <span className="h-[2px] w-[3px] rounded-[1px] bg-[hsl(var(--fiesta-brass))]" />
           <span
-            className="block rounded-full shadow-[inset_-2px_-3px_5px_rgba(0,0,0,0.28)]"
+            className="block rounded-full shadow-[inset_-1px_-2px_3px_rgba(0,0,0,0.26)]"
             style={{
               width: ornament.size,
               height: ornament.size,
