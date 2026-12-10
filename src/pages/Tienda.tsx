@@ -23,6 +23,7 @@ import {
 import { Layout } from '@/components/layout/Layout';
 import { FiestaHeaderTrim } from '@/components/fiestas/FiestaDetails';
 import { FiestaBanner } from '@/components/fiestas/FiestaBanner';
+import { useFiestaState } from '@/hooks/use-fiesta';
 import { ProductDetailModal } from '@/components/shop/ProductDetailModal';
 import { ProductCard } from '@/components/shop/ProductCard';
 import { ProductFilters } from '@/components/shop/ProductFilters';
@@ -98,6 +99,8 @@ interface Brand {
 }
 
 const Tienda = () => {
+  const fiesta = useFiestaState();
+  const festiveAccent = fiesta.phase === 'navidad' ? '#97313A' : '#AB833D';
   const [searchParams, setSearchParams] = useSearchParams();
   const { productId } = useParams<{ productId?: string }>();
   const navigate = useNavigate();
@@ -877,7 +880,7 @@ const Tienda = () => {
 
               {/* Products Grid */}
               <div className="flex-1">
-                <div className="flex justify-between items-center mb-6">
+                <div className="relative flex justify-between items-center mb-6">
                   <p className="text-muted-foreground">
                     {filteredProducts.length} producto{filteredProducts.length !== 1 && 's'} encontrado{filteredProducts.length !== 1 && 's'}
                   </p>
@@ -893,6 +896,31 @@ const Tienda = () => {
                       <SelectItem value="desc">Mayor precio</SelectItem>
                     </SelectContent>
                   </Select>
+                  {fiesta.active && (
+                    <div
+                      aria-hidden="true"
+                      data-fiesta-catalog="trim"
+                      className="pointer-events-none absolute inset-x-0 -bottom-4 flex h-4 items-center gap-2.5"
+                    >
+                      <span className="h-px flex-1 bg-[hsl(var(--fiesta-brass)/0.55)]" />
+                      <svg viewBox="0 0 56 16" focusable="false" className="h-4 w-14 shrink-0" fill="none">
+                        {fiesta.phase === 'navidad' ? (
+                          <>
+                            <path d="M24 10 8 3m13 6-9 3m5-5-2-5m17 8 16-7m-13 6 9 3m-5-5 2-5" stroke="#557F6A" strokeWidth="1.5" strokeLinecap="round" />
+                            <circle cx="26" cy="7" r="2" fill={festiveAccent} />
+                            <circle cx="30" cy="7" r="2" fill={festiveAccent} />
+                            <circle cx="28" cy="11" r="2" fill={festiveAccent} />
+                          </>
+                        ) : (
+                          <>
+                            <path d="M28 1 30 6 35 8 30 10 28 15 26 10 21 8 26 6Z" fill={festiveAccent} />
+                            <path d="M16 5v6m-3-3h6m21-3v6m-3-3h6" stroke="#97313A" strokeWidth="1.5" strokeLinecap="round" />
+                          </>
+                        )}
+                      </svg>
+                      <span className="h-px flex-1 bg-[hsl(var(--fiesta-brass)/0.55)]" />
+                    </div>
+                  )}
                 </div>
 
                 {loading || isDisplayLoading ? (
@@ -901,7 +929,22 @@ const Tienda = () => {
                   </div>
                 ) : filteredProducts.length === 0 ? (
                   <div className="flex flex-col items-center justify-center py-20 text-center">
-                    <Package className="h-16 w-16 text-muted-foreground/30 mb-4" />
+                    {fiesta.active ? (
+                      <svg
+                        aria-hidden="true"
+                        data-fiesta-catalog="empty"
+                        focusable="false"
+                        viewBox="0 0 64 64"
+                        className="mb-4 h-16 w-16"
+                        fill="none"
+                      >
+                        <circle cx="32" cy="32" r="31" fill="#F8F1E4" stroke="#DFC18B" />
+                        <path d="M19 33h26v15H19zm-3-7h32v7H16z" stroke="#173225" strokeWidth="1.5" strokeLinejoin="round" />
+                        <path d="M32 26v22m0-22c-12 0-15-10-9-10 4 0 7 5 9 10Zm0 0c12 0 15-10 9-10-4 0-7 5-9 10Z" stroke={festiveAccent} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
+                    ) : (
+                      <Package className="h-16 w-16 text-muted-foreground/30 mb-4" />
+                    )}
                     <h3 className="text-lg font-semibold text-foreground mb-2">
                       No se encontraron productos
                     </h3>
@@ -946,6 +989,7 @@ const Tienda = () => {
                             tags={product.tags}
                             condition={product.condition}
                             hasVariants={product.hasVariants}
+                            festive={fiesta.active}
                             onSelectVariant={() => handleOpenProduct(product, false)}
                           />
                         </div>

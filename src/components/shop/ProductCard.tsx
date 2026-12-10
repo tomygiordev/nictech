@@ -30,6 +30,7 @@ interface ProductCardProps {
   condition?: string | null;
   hasVariants?: boolean;
   variantPrices?: number[];
+  festive?: boolean;
   onSelectVariant?: () => void;
 }
 
@@ -62,6 +63,7 @@ export const ProductCard = React.memo(({
   condition,
   hasVariants = false,
   variantPrices = [],
+  festive = false,
   onSelectVariant,
 }: ProductCardProps) => {
   const { addToCart } = useCart();
@@ -196,9 +198,16 @@ export const ProductCard = React.memo(({
           </div>
         )}
 
-        <div className={`mt-auto flex pt-2.5 sm:pt-4 border-t border-border/50 ${
+        <div className={`relative mt-auto flex pt-2.5 sm:pt-4 border-t border-border/50 ${
           isPurchasable ? 'items-center justify-between' : 'flex-col items-start gap-2'
         }`}>
+          {festive && (
+            <span
+              aria-hidden="true"
+              data-fiesta-catalog="card"
+              className="pointer-events-none absolute -top-px left-0 h-px w-8 bg-[linear-gradient(to_right,#557F6A_0_40%,#C39A49_40%_65%,#97313A_65%)]"
+            />
+          )}
           <div className="min-w-0 flex-1">
               <>
                 {showDiscount && resolvedPrice.originalPrice != null && (
