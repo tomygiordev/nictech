@@ -1,5 +1,7 @@
 import { useState, lazy, Suspense } from 'react';
 import { Loader2 } from 'lucide-react';
+import { useLocation } from 'react-router-dom';
+import { FiestaHeaderGarland } from '@/components/fiestas/FiestaDetails';
 import { Navbar } from './Navbar';
 import { Footer } from './Footer';
 import { CartSlideOver } from './CartSlideOver';
@@ -25,6 +27,9 @@ const BANNER_ITEMS = [
 export const Layout = ({ children }: LayoutProps) => {
   const [searchOpen, setSearchOpen] = useState(false);
   const fiesta = useFiestaState();
+  const pathname = useLocation().pathname.toLowerCase().replace(/\/+$/, '');
+  const extraFiestaDetails = pathname !== '/checkout' && !pathname.startsWith('/producto/');
+  const showHeaderGarland = fiesta.active && extraFiestaDetails && pathname !== '' && pathname !== '/tienda';
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -53,8 +58,15 @@ export const Layout = ({ children }: LayoutProps) => {
           ))}
         </div>
       </div>
-      <main className="flex-1">{children}</main>
-      <Footer />
+      <main className="flex-1">
+        {showHeaderGarland && (
+          <div className="relative h-0">
+            <FiestaHeaderGarland />
+          </div>
+        )}
+        {children}
+      </main>
+      <Footer extraFiestaDetails={extraFiestaDetails} />
       <CartSlideOver />
       <WhatsAppButton />
     </div>

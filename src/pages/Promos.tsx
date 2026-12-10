@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { Helmet } from 'react-helmet-async';
 import { Loader2, Package, Wallet, CreditCard, Landmark, Percent } from 'lucide-react';
 import { Layout } from '@/components/layout/Layout';
+import { FiestaGiftNote } from '@/components/fiestas/FiestaDetails';
 import { ProductCard } from '@/components/shop/ProductCard';
 import { ProductDetailModal } from '@/components/shop/ProductDetailModal';
 import { supabase } from '@/integrations/supabase/client';
@@ -200,6 +201,8 @@ export const Promos = () => {
               <p className="text-muted-foreground text-sm max-w-xl mx-auto">
                 Equipate con la mejor tecnología al mejor precio del mercado
               </p>
+
+              <FiestaGiftNote from="promos" />
 
               {/* Compact Medios de Pago */}
               <div className="flex flex-wrap justify-center gap-x-6 gap-y-3 max-w-4xl mx-auto mt-6 bg-card border border-border p-3 rounded-2xl shadow-sm text-[11px] sm:text-xs">

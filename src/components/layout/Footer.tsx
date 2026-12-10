@@ -14,8 +14,9 @@ import {
 } from '@/components/ui/dialog';
 import { toast } from 'sonner';
 import { useFiestaState } from '@/hooks/use-fiesta';
+import { FiestaBow } from '@/components/fiestas/FiestaDetails';
 
-export const Footer = () => {
+export const Footer = ({ extraFiestaDetails }: { extraFiestaDetails: boolean }) => {
   const [regretOpen, setRegretOpen] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const fiesta = useFiestaState();
@@ -77,6 +78,7 @@ export const Footer = () => {
               aria-hidden="true"
               className="h-px flex-1 bg-gradient-to-r from-transparent to-[hsl(var(--fiesta-brass)/0.45)]"
             />
+            {extraFiestaDetails && <FiestaBow />}
             <p className="text-center font-fiesta text-[15px] italic leading-tight text-[hsl(var(--fiesta-champagne))] sm:text-base">
               {fiesta.footerNote}
             </p>
