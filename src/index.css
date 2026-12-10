@@ -1,5 +1,23 @@
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap');
 
+/* Fraunces (SIL Open Font License 1.1), variable, self-hosted: solo lo usa la
+   tarjeta de Fiestas de la portada. */
+@font-face {
+  font-family: 'Fraunces';
+  src: url('/fonts/fraunces-latin.woff2') format('woff2');
+  font-weight: 400 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Fraunces';
+  src: url('/fonts/fraunces-italic-latin.woff2') format('woff2');
+  font-weight: 400 600;
+  font-style: italic;
+  font-display: swap;
+}
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -76,6 +94,13 @@
     --sidebar-accent-foreground: 240 5.9% 10%;
     --sidebar-border: 220 13% 91%;
     --sidebar-ring: 213 100% 42%;
+
+    /* Fiestas (1 de diciembre - 6 de enero) */
+    --fiesta-pine: 160 40% 14%;
+    --fiesta-cream: 39 46% 95%;
+    --fiesta-red: 356 56% 38%;
+    --fiesta-brass: 41 52% 53%;
+    --fiesta-champagne: 39 60% 76%;
   }
 
   .dark {
@@ -454,4 +479,29 @@
 }
 .custom-scrollbar::-webkit-scrollbar-thumb:hover {
   background: hsl(var(--muted-foreground) / 0.4);
+}
+
+/* Fiestas: las esferas de la tarjeta de portada se acomodan una sola vez al
+   entrar. Sin loops ni animaciones permanentes. */
+@keyframes fiesta-ornament-settle {
+  from {
+    transform: translateY(-6px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.fiesta-ornament {
+  animation: fiesta-ornament-settle 700ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fiesta-ornament {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
 }

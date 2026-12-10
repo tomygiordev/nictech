@@ -13,10 +13,12 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { toast } from 'sonner';
+import { useFiestaState } from '@/hooks/use-fiesta';
 
 export const Footer = () => {
   const [regretOpen, setRegretOpen] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const fiesta = useFiestaState();
   const [regretForm, setRegretForm] = useState({
     name: '',
     contact: '',
@@ -68,6 +70,23 @@ export const Footer = () => {
 
   return (
     <footer className="bg-secondary text-secondary-foreground">
+      {fiesta.active && (
+        <div className="border-b border-[hsl(var(--fiesta-brass)/0.16)]">
+          <div className="container-main flex items-center gap-3 py-3.5 sm:gap-5">
+            <span
+              aria-hidden="true"
+              className="h-px flex-1 bg-gradient-to-r from-transparent to-[hsl(var(--fiesta-brass)/0.45)]"
+            />
+            <p className="text-center font-fiesta text-[15px] italic leading-tight text-[hsl(var(--fiesta-champagne))] sm:text-base">
+              {fiesta.footerNote}
+            </p>
+            <span
+              aria-hidden="true"
+              className="h-px flex-1 bg-gradient-to-l from-transparent to-[hsl(var(--fiesta-brass)/0.45)]"
+            />
+          </div>
+        </div>
+      )}
       <div className="container-main py-12 lg:py-16">
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8 lg:gap-12">
           {/* Brand */}

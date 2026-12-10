@@ -4,6 +4,8 @@ import { Navbar } from './Navbar';
 import { Footer } from './Footer';
 import { CartSlideOver } from './CartSlideOver';
 import { WhatsAppButton } from './WhatsAppButton';
+import { useFiestaState } from '@/hooks/use-fiesta';
+import { cn } from '@/lib/utils';
 
 const GlobalSearch = lazy(() =>
   import('@/components/GlobalSearch').then(m => ({ default: m.GlobalSearch }))
@@ -22,6 +24,7 @@ const BANNER_ITEMS = [
 
 export const Layout = ({ children }: LayoutProps) => {
   const [searchOpen, setSearchOpen] = useState(false);
+  const fiesta = useFiestaState();
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -32,7 +35,10 @@ export const Layout = ({ children }: LayoutProps) => {
         </Suspense>
       )}
       <div
-        className="overflow-hidden py-2 group bg-gradient-to-r from-primary to-secondary"
+        className={cn(
+          'overflow-hidden py-2 group',
+          fiesta.active ? 'bg-[hsl(var(--fiesta-red))]' : 'bg-gradient-to-r from-primary to-secondary',
+        )}
         role="marquee"
         aria-label="Información destacada"
       >
@@ -40,7 +46,7 @@ export const Layout = ({ children }: LayoutProps) => {
           {[...BANNER_ITEMS, ...BANNER_ITEMS, ...BANNER_ITEMS, ...BANNER_ITEMS].map((item, i) => (
             <span key={i} className="text-xs font-semibold tracking-[0.22em] uppercase text-white inline-flex items-center">
               <span className="px-8">{item}</span>
-              <span className="opacity-40">✦</span>
+              <span className={fiesta.active ? 'text-[hsl(var(--fiesta-champagne)/0.7)]' : 'opacity-40'}>✦</span>
             </span>
           ))}
         </div>

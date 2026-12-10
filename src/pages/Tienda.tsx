@@ -21,6 +21,7 @@ import {
   MessageCircle,
 } from 'lucide-react';
 import { Layout } from '@/components/layout/Layout';
+import { FiestaHero } from '@/components/fiestas/FiestaHero';
 import { ProductDetailModal } from '@/components/shop/ProductDetailModal';
 import { ProductCard } from '@/components/shop/ProductCard';
 import { ProductFilters } from '@/components/shop/ProductFilters';
@@ -661,6 +662,7 @@ const Tienda = () => {
         )}
       </Helmet>
       <Layout>
+        <FiestaHero />
         {/* Header */}
         <section className="shop-header-surface relative isolate overflow-hidden bg-muted/50 py-6 sm:py-8">
           <div className="pointer-events-none absolute inset-0 z-0" aria-hidden="true">
