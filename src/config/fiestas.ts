@@ -94,8 +94,8 @@ export const getFiestaState = (now: Date = new Date()): FiestaState => {
       title: { lead: 'Regalá tecnología', accent: 'esta Navidad' },
       subtitle:
         'Celulares, auriculares y combos con garantía escrita. Retiro en el local de Urdinarrain o envío a todo el país.',
-      primary: { label: 'Ver combos', to: '/combos' },
-      secondary: { label: 'Ver toda la tienda', to: '/tienda' },
+      primary: { label: 'Ver promos', to: '/promos' },
+      secondary: { label: 'Ver combos', to: '/combos' },
       note,
       footerNote: GRACIAS,
     };
@@ -110,8 +110,8 @@ export const getFiestaState = (now: Date = new Date()): FiestaState => {
       title: { lead: 'Cerramos el año', accent: 'con vos' },
       subtitle:
         'Combos y promos para estrenar en 2027. Retiro en el local de Urdinarrain o envío a todo el país.',
-      primary: { label: 'Ver combos', to: '/combos' },
-      secondary: { label: 'Ver toda la tienda', to: '/tienda' },
+      primary: { label: 'Ver promos', to: '/promos' },
+      secondary: { label: 'Ver combos', to: '/combos' },
       note:
         daysToNewYear === 1 ? `Mañana empieza ${year + 1}` : `Faltan ${daysToNewYear} días para ${year + 1}`,
       footerNote: GRACIAS,

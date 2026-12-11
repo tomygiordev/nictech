@@ -17,17 +17,19 @@ describe('getFiestaState', () => {
     expect(at('2026-12-25T12:00:00-03:00').note).toBe('Feliz Navidad');
   });
 
-  it('en Navidad ofrece combos y tienda', () => {
-    const state = at('2026-12-09T12:00:00-03:00');
+  it('en Navidad ofrece primero promos y después combos', () => {
+    const state = at('2026-12-11T12:00:00-03:00');
     expect(state.phase).toBe('navidad');
     expect(state.title).toEqual({ lead: 'Regalá tecnología', accent: 'esta Navidad' });
-    expect(state.primary.to).toBe('/combos');
-    expect(state.secondary?.to).toBe('/tienda');
+    expect(state.primary).toEqual({ label: 'Ver promos', to: '/promos' });
+    expect(state.secondary).toEqual({ label: 'Ver combos', to: '/combos' });
   });
 
   it('pasa al cierre de año desde el 26', () => {
     const state = at('2026-12-29T12:00:00-03:00');
     expect(state.phase).toBe('anio-nuevo');
+    expect(state.primary).toEqual({ label: 'Ver promos', to: '/promos' });
+    expect(state.secondary).toEqual({ label: 'Ver combos', to: '/combos' });
     expect(state.note).toBe('Faltan 3 días para 2027');
     expect(at('2026-12-31T12:00:00-03:00').note).toBe('Mañana empieza 2027');
   });
@@ -36,7 +38,7 @@ describe('getFiestaState', () => {
     const state = at('2027-01-02T12:00:00-03:00');
     expect(state.phase).toBe('cierre');
     expect(state.kicker).toBe('Año 2027');
-    expect(state.primary.to).toBe('/tienda');
+    expect(state.primary).toEqual({ label: 'Ver la tienda', to: '/tienda' });
     expect(state.secondary).toBeNull();
     expect(at('2027-01-06T23:00:00-03:00').active).toBe(true);
   });

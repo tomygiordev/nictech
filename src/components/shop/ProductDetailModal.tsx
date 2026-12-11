@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import { createPortal } from 'react-dom';
-import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
+import { Content as DialogContent } from '@radix-ui/react-dialog';
+import { Dialog, DialogClose, DialogOverlay, DialogPortal, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { ShoppingCart, ChevronLeft, ChevronRight, X, MessageCircle, ShieldCheck, Truck } from 'lucide-react';
 import { Carousel, CarouselContent, CarouselItem, CarouselPrevious, CarouselNext, type CarouselApi } from '@/components/ui/carousel';
@@ -53,6 +53,8 @@ interface ProductDetailModalProps {
     stockDisplayMode?: StockDisplayMode;
 }
 
+const galleryOptions = { breakpoints: { '(prefers-reduced-motion: reduce)': { duration: 0 } } };
+const closeClassName = 'absolute right-3 top-[max(0.75rem,env(safe-area-inset-top))] z-10 grid h-11 w-11 place-items-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2';
 
 export const ProductDetailModal = ({
     product,
@@ -92,34 +94,44 @@ export const ProductDetailModal = ({
     }, [isOpen, productId]);
 
     const [lightboxOpen, setLightboxOpen] = useState(false);
-    const lightboxRef = useRef(false);
     const [currentImageIndex, setCurrentImageIndex] = useState(0);
+    const [activeSlide, setActiveSlide] = useState(0);
     const [api, setApi] = useState<CarouselApi>();
+    const openerRef = useRef<HTMLElement | null>(null);
+    const galleryOpenerRef = useRef<HTMLButtonElement | null>(null);
 
     useEffect(() => {
         setCurrentImageIndex(0);
-        api?.scrollTo(0);
-    }, [api, productId, selectedVariantId]);
+        if (isOpen) {
+            api?.scrollTo(0, true);
+        } else {
+            setLightboxOpen(false);
+        }
+    }, [api, isOpen, productId, selectedVariantId]);
 
     useEffect(() => {
-        if (isOpen) {
-            setCurrentImageIndex(0);
-            api?.scrollTo(0);
-        } else {
-            lightboxRef.current = false;
-            setLightboxOpen(false);
-            setSelectedVariantId(null);
-        }
-    }, [isOpen, api]);
+        if (!api) return;
+        const syncSlide = () => {
+            const index = api.selectedScrollSnap();
+            const slides = api.slideNodes();
+            const focused = document.activeElement;
+            if (focused && slides.some((slide) => slide.contains(focused))) {
+                slides[index]?.querySelector('button')?.focus({ preventScroll: true });
+            }
+            setActiveSlide(index);
+        };
+        syncSlide();
+        api.on('select', syncSlide).on('reInit', syncSlide);
+        return () => { api.off('select', syncSlide).off('reInit', syncSlide); };
+    }, [api]);
 
-    const openLightbox = (index: number) => {
+    const openLightbox = (index: number, button: HTMLButtonElement) => {
+        galleryOpenerRef.current = button;
         setCurrentImageIndex(index);
-        lightboxRef.current = true;
         setLightboxOpen(true);
     };
 
     const closeLightbox = useCallback(() => {
-        lightboxRef.current = false;
         setLightboxOpen(false);
     }, []);
 
@@ -132,37 +144,6 @@ export const ProductDetailModal = ({
         e?.stopPropagation();
         setCurrentImageIndex((prev) => (prev - 1 + images.length) % images.length);
     }, [images.length]);
-
-    useEffect(() => {
-        if (!lightboxOpen) return;
-
-        const handleKeyDown = (e: KeyboardEvent) => {
-            if (e.key === 'Escape') { e.stopImmediatePropagation(); closeLightbox(); }
-            if (e.key === 'ArrowRight') nextImage();
-            if (e.key === 'ArrowLeft') prevImage();
-        };
-
-        // Capture phase to beat Radix's Escape handler
-        window.addEventListener('keydown', handleKeyDown, true);
-        return () => window.removeEventListener('keydown', handleKeyDown, true);
-    }, [lightboxOpen, nextImage, prevImage, closeLightbox]);
-
-    // Native pointerdown listener to block Radix dismiss when lightbox is open
-    const lightboxElRef = useRef<HTMLDivElement>(null);
-    useEffect(() => {
-        if (!lightboxOpen) return;
-
-        const stop = (e: PointerEvent) => {
-            // If click landed inside our lightbox, stop it from reaching Radix's document listener
-            if (lightboxElRef.current?.contains(e.target as Node)) {
-                e.stopImmediatePropagation();
-            }
-        };
-
-        // Capture phase, before Radix's listener
-        document.addEventListener('pointerdown', stop, true);
-        return () => document.removeEventListener('pointerdown', stop, true);
-    }, [lightboxOpen]);
 
     const baseLegacyPrice = product
         ? (promotionIndex !== undefined ? (product.legacy_price ?? product.price) : product.price)
@@ -259,18 +240,15 @@ export const ProductDetailModal = ({
         mode: effectiveStockMode,
     });
 
-    const renderAddToCartFooter = (isMobile: boolean) => (
-        <div className={cn(
-            "pt-4 md:pt-5 border-t border-border/50 bg-background shrink-0 shadow-[0_-10px_20px_-15px_rgba(0,0,0,0.1)]",
-            isMobile ? "md:hidden p-4 pb-6 w-full z-20 sticky bottom-0" : "hidden md:block p-6"
-        )}>
+    const purchaseActions = (
+        <div className="min-w-0 space-y-2 border-t border-border bg-background px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:col-start-2 md:px-8 md:py-5 lg:px-10">
             {detailStockLabel && (
-                <div className="flex items-center justify-between text-sm mb-3">
+                <div className="flex flex-wrap items-center justify-between gap-x-2 text-sm">
                     <span className="text-muted-foreground">Disponibilidad:</span>
                     <span className={cn(
                         "font-medium",
                         detailStockLabel.tone === "available"
-                            ? "text-green-600"
+                            ? "text-green-700 dark:text-green-400"
                             : detailStockLabel.tone === "out"
                                 ? "text-destructive"
                                 : "text-muted-foreground"
@@ -282,7 +260,7 @@ export const ProductDetailModal = ({
 
             {isPurchasable && (
                 <Button
-                    className="w-full h-11 md:h-12 text-base md:text-lg rounded-xl shadow-lg shadow-primary/20"
+                    className="h-11 w-full rounded-xl text-base motion-reduce:transition-none dark:bg-blue-600 dark:text-white dark:hover:bg-blue-700 md:h-12"
                     size="lg"
                     disabled={!isAvailable || selectedVariant?.is_purchasable === false}
                     onClick={handleAddToCart}
@@ -295,7 +273,7 @@ export const ProductDetailModal = ({
             <Button
                 variant="outline"
                 asChild
-                className="w-full h-11 rounded-xl gap-2 mt-2.5 text-sm font-medium"
+                className="h-auto min-h-11 w-full gap-2 whitespace-normal rounded-xl px-3 py-2 text-center text-sm font-medium leading-tight motion-reduce:transition-none"
             >
                 <a href={whatsappUrl} target="_blank" rel="noopener noreferrer">
                     <MessageCircle className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
@@ -306,57 +284,83 @@ export const ProductDetailModal = ({
     );
 
     return (
-        <>
-            <Dialog open={isOpen} onOpenChange={onClose}>
-                <DialogContent className="max-w-4xl p-0 gap-0 border-none shadow-2xl rounded-3xl max-h-[95vh] md:max-h-[600px] flex flex-col md:block overflow-hidden [&>button:last-child]:hidden">
-                    <DialogTitle className="sr-only">Detalles del producto: {product.name}</DialogTitle>
+        <Dialog open={isOpen} onOpenChange={(open) => { if (!open) onClose(); }}>
+            <DialogPortal>
+                <DialogOverlay className="motion-reduce:!animate-none" />
+                <DialogContent
+                    className="fixed inset-0 z-50 m-auto grid h-[100dvh] min-w-0 grid-rows-[minmax(0,1fr)_auto] overflow-hidden bg-background outline-none md:h-[92dvh] md:w-[calc(100%_-_2rem)] md:max-w-7xl md:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] md:rounded-2xl md:shadow-2xl"
+                    onOpenAutoFocus={() => {
+                        openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+                    }}
+                    onCloseAutoFocus={(event) => {
+                        event.preventDefault();
+                        if (openerRef.current?.isConnected) openerRef.current.focus({ preventScroll: true });
+                    }}
+                >
+                    <DialogTitle asChild>
+                        <span className="sr-only">Detalles del producto: {product.name}</span>
+                    </DialogTitle>
                     <DialogDescription className="sr-only">
                         Vista detallada del producto {product.name}, incluyendo precio, descripción y opciones de compra.
                     </DialogDescription>
 
-                    <Button
-                        variant="ghost"
-                        size="icon"
-                        className="absolute top-4 right-4 z-[60] bg-background/50 backdrop-blur-sm rounded-full shadow-sm hover:bg-background/80"
-                        onClick={onClose}
+                    <DialogClose
+                        className={cn(closeClassName, 'border border-border bg-background text-foreground ring-ring ring-offset-background hover:bg-muted')}
+                        aria-label="Cerrar detalles del producto"
                     >
-                        <X className="h-5 w-5" />
-                    </Button>
+                        <X className="h-5 w-5" aria-hidden="true" />
+                    </DialogClose>
 
-                    <div className="flex-1 overflow-y-auto md:overflow-hidden flex flex-col md:grid md:grid-cols-2 h-full">
-                        {/* Image Gallery */}
-                        <div className="relative bg-white flex items-center justify-center p-6 aspect-square md:aspect-auto md:h-full overflow-hidden shrink-0">
+                    <div className="min-h-0 min-w-0 overflow-y-auto overscroll-contain md:contents">
+                        <div className="flex min-h-0 min-w-0 flex-col justify-center border-b border-border bg-white px-3 pb-3 pt-[max(3.75rem,env(safe-area-inset-top))] md:row-span-2 md:border-b-0 md:border-r md:p-6 lg:p-8">
                             {images.length > 0 ? (
-                                <Carousel key={images.join('|')} setApi={setApi} className="w-full h-full">
-                                    <CarouselContent className="h-full ml-0">
-                                        {images.map((image, index) => (
-                                            <CarouselItem key={`${image}-${index}`} className="flex h-full items-center justify-center p-0 basis-full">
-                                                <button
-                                                    className="relative w-full h-full flex flex-col items-center justify-center overflow-hidden bg-white cursor-zoom-in group"
-                                                    onClick={() => openLightbox(index)}
-                                                    aria-label={`Ampliar imagen ${index + 1} de ${product.name}`}
-                                                >
-                                                    <div className="relative z-10 w-full h-full flex items-center justify-center p-4">
+                                <>
+                                    <Carousel key={images.join('|')} setApi={setApi} opts={galleryOptions} aria-label="Galería del producto" className="h-[clamp(10rem,31dvh,23rem)] w-full md:min-h-0 md:flex-1">
+                                        <CarouselContent className="h-full ml-0">
+                                            {images.map((image, index) => (
+                                                <CarouselItem key={`${image}-${index}`} className="flex h-full items-center justify-center p-0 basis-full">
+                                                    <button
+                                                        className="flex h-full w-full cursor-zoom-in items-center justify-center bg-white p-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-700 md:p-4"
+                                                        onClick={(event) => openLightbox(index, event.currentTarget)}
+                                                        tabIndex={activeSlide === index ? 0 : -1}
+                                                        aria-label={`Ampliar imagen ${index + 1} de ${product.name}`}
+                                                    >
                                                         <img
                                                             src={image}
                                                             alt={`${product.name} - Imagen ${index + 1}`}
-                                                            className="max-h-full max-w-full object-contain"
+                                                            className="h-full w-full object-contain"
                                                         />
-                                                    </div>
-                                                </button>
-                                            </CarouselItem>
-                                        ))}
-                                    </CarouselContent>
+                                                    </button>
+                                                </CarouselItem>
+                                            ))}
+                                        </CarouselContent>
+                                        {images.length > 1 && (
+                                            <>
+                                                <CarouselPrevious aria-label="Imagen anterior" className="left-1 h-11 w-11 bg-white text-neutral-900 hover:bg-neutral-100 hover:text-neutral-900 focus-visible:ring-blue-700 focus-visible:ring-offset-white motion-reduce:transition-none" />
+                                                <CarouselNext aria-label="Imagen siguiente" className="right-1 h-11 w-11 bg-white text-neutral-900 hover:bg-neutral-100 hover:text-neutral-900 focus-visible:ring-blue-700 focus-visible:ring-offset-white motion-reduce:transition-none" />
+                                            </>
+                                        )}
+                                    </Carousel>
                                     {images.length > 1 && (
-                                        <>
-                                            <CarouselPrevious className="left-2 bg-background/80 hover:bg-background border-none shadow-md" />
-                                            <CarouselNext className="right-2 bg-background/80 hover:bg-background border-none shadow-md" />
-                                        </>
+                                        <div className="mt-3 flex max-h-[25dvh] shrink-0 flex-wrap justify-center gap-2 overflow-y-auto p-1 md:mt-4">
+                                            {images.map((image, index) => (
+                                                <button
+                                                    key={`${image}-thumbnail-${index}`}
+                                                    type="button"
+                                                    aria-label={`Ver imagen ${index + 1}`}
+                                                    aria-current={activeSlide === index ? 'true' : undefined}
+                                                    onClick={() => api?.scrollTo(index)}
+                                                    className="h-12 w-12 rounded-md border-2 border-neutral-300 bg-white p-1 aria-[current=true]:border-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 focus-visible:ring-offset-2 md:h-16 md:w-16"
+                                                >
+                                                    <img src={image} alt="" className="h-full w-full object-contain" />
+                                                </button>
+                                            ))}
+                                        </div>
                                     )}
-                                </Carousel>
+                                </>
                             ) : (
-                                <div className="flex flex-col items-center gap-2 text-muted-foreground">
-                                    <div className="h-16 w-16 bg-muted rounded-full flex items-center justify-center">
+                                <div className="flex h-36 flex-col items-center justify-center gap-2 text-neutral-600 md:h-auto">
+                                    <div className="flex h-16 w-16 items-center justify-center rounded-full bg-neutral-100">
                                         <ShoppingCart className="h-8 w-8 opacity-50" />
                                     </div>
                                     <span className="text-sm">Sin imagen</span>
@@ -364,180 +368,170 @@ export const ProductDetailModal = ({
                             )}
                         </div>
 
-                        {/* Product Info */}
-                        <div className="flex flex-col md:h-[600px] overflow-visible md:overflow-hidden bg-background">
-                            <div className="flex-1 p-6 md:p-8 md:overflow-y-auto pb-4">
-                                <div className="flex items-start justify-between mb-4">
-                                    <div>
-                                        <span className="inline-block px-3 py-1 rounded-full bg-primary/10 text-primary text-xs font-medium mb-3">
-                                            {product.category?.name || 'Producto'}
-                                        </span>
-                                        <h2 className="text-xl md:text-2xl font-bold text-foreground mb-2 leading-tight pr-4">
-                                            {product.name}
-                                        </h2>
-                                    </div>
-                                </div>
-
-                                <div className="mb-6">
-                                        <>
-                                            {showDiscount && effectiveOriginalPrice != null && (
-                                                <p className="text-base text-muted-foreground line-through">
-                                                    $ {effectiveOriginalPrice.toLocaleString('es-AR', { maximumFractionDigits: 0 })}
-                                                </p>
-                                            )}
-                                            <span className="text-2xl md:text-3xl font-bold text-primary">
-                                                $ {effectivePrice.toLocaleString('es-AR', { maximumFractionDigits: 2 })}
-                                            </span>
-                                        </>
-                                    <p className="inline-flex items-center mt-2 px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20 text-xs font-medium">
-                                        10% OFF abonando por transferencia bancaria
-                                    </p>
-                                    {promoEndLabel && <p className="text-[10px] sm:text-xs text-muted-foreground">{promoEndLabel}</p>}
-                                    {installmentsLabel && <p className="text-[10px] sm:text-xs text-muted-foreground">{installmentsLabel}</p>}
-                                </div>
-
-                                <div className="prose prose-sm text-muted-foreground mb-6">
-                                    <p className="whitespace-pre-line">{product.description || 'Sin descripción disponible.'}</p>
-                                </div>
-
-                                <div className="rounded-xl border border-border/70 bg-muted/40 p-3.5 space-y-2.5 mb-6 text-xs text-muted-foreground">
-                                    <div className="flex items-start gap-2.5">
-                                        <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-                                        <p>
-                                            <strong className="text-foreground font-semibold">Garantía escrita: </strong>
-                                            {isUsedProduct
-                                                ? 'Usado seleccionado: revisado en laboratorio técnico con 90 días ' +
-                                                  '(3 meses) de garantía escrita Nictech.'
-                                                : 'Garantía oficial escrita y respaldo técnico en nuestras sucursales.'}
-                                        </p>
-                                    </div>
-                                    <div className="flex items-start gap-2.5">
-                                        <Truck className="h-4 w-4 text-primary shrink-0 mt-0.5" />
-                                        <p>
-                                            <strong className="text-foreground font-semibold">Envíos y retiro: </strong>
-                                            Retiro gratis en Urdinarrain (Héroes de Malvinas 08) · Envíos a todo el país (despacho en 24 a 48 hs hábiles).
-                                        </p>
-                                    </div>
-                                </div>
-
-                                {visibleTags.length > 0 && (
-                                    <div className="flex flex-wrap gap-2 mb-6">
-                                        {visibleTags.map((tag, index) => (
-                                            <span key={index} className="px-2 py-1 rounded-md bg-secondary text-secondary-foreground text-xs font-medium">
-                                                {tag}
-                                            </span>
-                                        ))}
-                                    </div>
-                                )}
-
-                                {variants.length > 0 && variants.some(v => v.is_available || !isPurchasable) && (
-                                    <div className="mb-0">
-                                        <h3 className="text-sm font-medium mb-3 block text-muted-foreground">Color</h3>
-                                        <div className="flex flex-wrap gap-3">
-                                            {variants.filter(v => v.is_available || !isPurchasable).map(variant => (
-                                                <button
-                                                    key={variant.variant_id}
-                                                    onClick={() => setSelectedVariantId(variant.variant_id)}
-                                                    className={cn(
-                                                        "h-10 w-10 rounded-full border-2 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary transition-all shadow-sm flex items-center justify-center relative",
-                                                        selectedVariant?.variant_id === variant.variant_id
-                                                            ? "ring-2 ring-primary border-primary scale-110"
-                                                            : "border-border hover:border-primary/50"
-                                                    )}
-                                                    title={formatVariantSwatchTitle(
-                                                        variant.color, variant.display_stock ?? Number(variant.is_available),
-                                                        isPurchasable ? variant.stock_display_mode : 'hidden',
-                                                    )}
-                                                >
-                                                    <span
-                                                        className="h-full w-full rounded-full border border-black/10"
-                                                        style={{ backgroundColor: getVariantColor(variant.color) }}
-                                                    />
-                                                    {selectedVariant?.variant_id === variant.variant_id && (
-                                                        <span className="absolute inset-0 flex items-center justify-center">
-                                                            <div className={cn("h-2 w-2 rounded-full", isLightColor(variant.color) ? "bg-black" : "bg-white")} />
-                                                        </span>
-                                                    )}
-                                                </button>
-                                            ))}
-                                        </div>
-                                        <p className="text-sm text-muted-foreground mt-2 font-medium">
-                                            {selectedVariant ? selectedVariant.color : 'Selecciona un color'}
-                                        </p>
-                                    </div>
-                                )}
+                        <div className="min-h-0 min-w-0 break-words px-4 py-6 md:col-start-2 md:overflow-y-auto md:overscroll-contain md:px-8 md:pb-8 md:pt-16 lg:px-10">
+                            <div className="mb-6">
+                                <span className="mb-3 inline-block rounded-full bg-primary/10 px-3 py-1 text-sm font-medium text-primary dark:text-blue-300">
+                                    {product.category?.name || 'Producto'}
+                                </span>
+                                <h2 className="text-2xl font-bold leading-tight text-foreground md:text-3xl lg:text-4xl">
+                                    {product.name}
+                                </h2>
                             </div>
 
-                            {renderAddToCartFooter(false)}
+                            <div className="mb-6">
+                                {showDiscount && effectiveOriginalPrice != null && (
+                                    <p className="text-base text-muted-foreground line-through">
+                                        $ {effectiveOriginalPrice.toLocaleString('es-AR', { maximumFractionDigits: 0 })}
+                                    </p>
+                                )}
+                                <span className="block text-3xl font-bold text-primary dark:text-blue-300 md:text-4xl">
+                                    $ {effectivePrice.toLocaleString('es-AR', { maximumFractionDigits: 2 })}
+                                </span>
+                                <p className="inline-flex items-center mt-2 px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20 text-xs font-medium">
+                                    10% OFF abonando por transferencia bancaria
+                                </p>
+                                {promoEndLabel && <p className="mt-2 text-sm text-muted-foreground">{promoEndLabel}</p>}
+                                {installmentsLabel && <p className="mt-2 text-sm text-muted-foreground">{installmentsLabel}</p>}
+                            </div>
+
+                            <div className="mb-6 text-base leading-relaxed text-muted-foreground">
+                                <p className="whitespace-pre-line">{product.description || 'Sin descripción disponible.'}</p>
+                            </div>
+
+                            <div className="mb-6 space-y-3 rounded-xl border border-border/70 bg-muted/40 p-4 text-sm leading-relaxed text-muted-foreground">
+                                <div className="flex items-start gap-2.5">
+                                    <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                                    <p>
+                                        <strong className="text-foreground font-semibold">Garantía escrita: </strong>
+                                        {isUsedProduct
+                                            ? 'Usado seleccionado: revisado en laboratorio técnico con 90 días ' +
+                                              '(3 meses) de garantía escrita Nictech.'
+                                            : 'Garantía oficial escrita y respaldo técnico en nuestras sucursales.'}
+                                    </p>
+                                </div>
+                                <div className="flex items-start gap-2.5">
+                                    <Truck className="h-4 w-4 text-primary shrink-0 mt-0.5" />
+                                    <p>
+                                        <strong className="text-foreground font-semibold">Envíos y retiro: </strong>
+                                        Retiro gratis en Urdinarrain (Héroes de Malvinas 08) · Envíos a todo el país (despacho en 24 a 48 hs hábiles).
+                                    </p>
+                                </div>
+                            </div>
+
+                            {visibleTags.length > 0 && (
+                                <div className="flex flex-wrap gap-2 mb-6">
+                                    {visibleTags.map((tag, index) => (
+                                        <span key={index} className="px-2 py-1 rounded-md bg-secondary text-secondary-foreground text-xs font-medium">
+                                            {tag}
+                                        </span>
+                                    ))}
+                                </div>
+                            )}
+
+                            {variants.length > 0 && variants.some(v => v.is_available || !isPurchasable) && (
+                                <div className="mb-0">
+                                    <h3 className="text-sm font-medium mb-3 block text-muted-foreground">Color</h3>
+                                    <div className="flex flex-wrap gap-3">
+                                        {variants.filter(v => v.is_available || !isPurchasable).map(variant => (
+                                            <button
+                                                key={variant.variant_id}
+                                                onClick={() => setSelectedVariantId(variant.variant_id)}
+                                                className={cn(
+                                                    "h-11 w-11 rounded-full border-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary shadow-sm flex items-center justify-center relative",
+                                                    selectedVariant?.variant_id === variant.variant_id
+                                                        ? "ring-2 ring-primary border-primary"
+                                                        : "border-border hover:border-primary/50"
+                                                )}
+                                                aria-pressed={selectedVariant?.variant_id === variant.variant_id}
+                                                title={formatVariantSwatchTitle(
+                                                    variant.color, variant.display_stock ?? Number(variant.is_available),
+                                                    isPurchasable ? variant.stock_display_mode : 'hidden',
+                                                )}
+                                            >
+                                                <span
+                                                    className="h-full w-full rounded-full border border-black/10"
+                                                    style={{ backgroundColor: getVariantColor(variant.color) }}
+                                                />
+                                                {selectedVariant?.variant_id === variant.variant_id && (
+                                                    <span className="absolute inset-0 flex items-center justify-center">
+                                                        <div className={cn("h-2 w-2 rounded-full", isLightColor(variant.color) ? "bg-black" : "bg-white")} />
+                                                    </span>
+                                                )}
+                                            </button>
+                                        ))}
+                                    </div>
+                                    <p className="text-sm text-muted-foreground mt-2 font-medium">
+                                        {selectedVariant ? selectedVariant.color : 'Selecciona un color'}
+                                    </p>
+                                </div>
+                            )}
                         </div>
                     </div>
 
-                    {renderAddToCartFooter(true)}
-                </DialogContent>
-            </Dialog>
+                    {purchaseActions}
 
-            {/* Lightbox — portal a document.body para pantalla completa real */}
-            {lightboxOpen && createPortal(
-                <div
-                    ref={lightboxElRef}
-                    className="fixed inset-0 z-[9999] bg-black/95 flex flex-col animate-in fade-in duration-200"
-                    style={{ pointerEvents: 'auto' }}
-                    onClick={closeLightbox}
-                >
-                    {/* Cerrar */}
-                    <button
-                        onClick={closeLightbox}
-                        className="absolute top-4 right-4 text-white/70 hover:text-white p-2 hover:bg-white/10 rounded-full transition-colors z-10"
-                        aria-label="Cerrar"
-                    >
-                        <X size={28} />
-                    </button>
-
-                    {/* Imagen centrada — pantalla completa */}
-                    <div className="flex-1 flex items-center justify-center px-4 sm:px-16 py-8">
-                        {images[currentImageIndex] && (
-                            <img
-                                src={images[currentImageIndex]}
-                                alt={`Imagen ampliada ${currentImageIndex + 1}`}
-                                onClick={(e) => e.stopPropagation()}
-                                className="select-none"
-                                style={{
-                                    maxWidth: 'calc(100vw - 2rem)',
-                                    maxHeight: 'calc(100vh - 120px)',
-                                    objectFit: 'contain',
-                                    borderRadius: '8px',
+                    <Dialog open={lightboxOpen} onOpenChange={setLightboxOpen}>
+                        <DialogPortal>
+                            <DialogOverlay className="z-[60] motion-reduce:!animate-none" />
+                            <DialogContent
+                                className="fixed inset-0 z-[61] flex flex-col bg-black text-white outline-none"
+                                onClick={(event) => { if (event.target === event.currentTarget) closeLightbox(); }}
+                                onKeyDown={(event) => {
+                                    if (images.length < 2) return;
+                                    if (event.key === 'ArrowRight') nextImage();
+                                    if (event.key === 'ArrowLeft') prevImage();
                                 }}
-                            />
-                        )}
-                    </div>
-
-                    {/* Flechas navegación */}
-                    {images.length > 1 && (
-                        <>
-                            <button
-                                onClick={(e) => { e.stopPropagation(); prevImage(); }}
-                                className="absolute left-4 top-1/2 -translate-y-1/2 text-white/70 hover:text-white p-3 hover:bg-white/10 rounded-full transition-colors"
-                                aria-label="Anterior"
+                                onCloseAutoFocus={(event) => {
+                                    event.preventDefault();
+                                    if (galleryOpenerRef.current?.isConnected) galleryOpenerRef.current.focus({ preventScroll: true });
+                                }}
                             >
-                                <ChevronLeft size={36} />
-                            </button>
-                            <button
-                                onClick={(e) => { e.stopPropagation(); nextImage(); }}
-                                className="absolute right-4 top-1/2 -translate-y-1/2 text-white/70 hover:text-white p-3 hover:bg-white/10 rounded-full transition-colors"
-                                aria-label="Siguiente"
-                            >
-                                <ChevronRight size={36} />
-                            </button>
-                        </>
-                    )}
+                                <DialogTitle className="sr-only">Galería ampliada de {product.name}</DialogTitle>
+                                <DialogDescription className="sr-only">Fotos del producto a pantalla completa.</DialogDescription>
+                                <DialogClose
+                                    className={cn(closeClassName, 'bg-black/80 text-white ring-white ring-offset-black hover:bg-neutral-800')}
+                                    aria-label="Cerrar"
+                                >
+                                    <X size={28} />
+                                </DialogClose>
 
-                    {/* Contador */}
-                    <div className="pb-6 text-center text-white/50 text-sm pointer-events-none">
-                        {currentImageIndex + 1} / {images.length}
-                    </div>
-                </div>,
-                document.body
-            )}
-        </>
+                                <div className="pointer-events-none flex min-h-0 flex-1 items-center justify-center px-4 pb-4 pt-16 sm:px-16">
+                                    {images[currentImageIndex] && (
+                                        <img
+                                            src={images[currentImageIndex]}
+                                            alt={`Imagen ampliada ${currentImageIndex + 1}`}
+                                            className="pointer-events-auto max-h-full max-w-full select-none rounded-lg object-contain"
+                                        />
+                                    )}
+                                </div>
+
+                                {images.length > 1 && (
+                                    <>
+                                        <button
+                                            onClick={prevImage}
+                                            className="absolute left-3 top-1/2 -translate-y-1/2 rounded-full bg-black/80 p-2 text-white hover:bg-neutral-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"
+                                            aria-label="Anterior"
+                                        >
+                                            <ChevronLeft size={36} />
+                                        </button>
+                                        <button
+                                            onClick={nextImage}
+                                            className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full bg-black/80 p-2 text-white hover:bg-neutral-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"
+                                            aria-label="Siguiente"
+                                        >
+                                            <ChevronRight size={36} />
+                                        </button>
+                                    </>
+                                )}
+
+                                <div className="pointer-events-none pb-6 text-center text-sm text-white/80">
+                                    {currentImageIndex + 1} / {images.length}
+                                </div>
+                            </DialogContent>
+                        </DialogPortal>
+                    </Dialog>
+                </DialogContent>
+            </DialogPortal>
+        </Dialog>
     );
 };

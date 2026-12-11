@@ -1,10 +1,11 @@
-import { useState, useEffect } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import { Menu, ShoppingCart, Key, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useCart } from '@/contexts/CartContext';
 import { cn } from '@/lib/utils';
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
+import { useFiestaState } from '@/hooks/use-fiesta';
 
 const navLinks = [
   { href: '/tienda', label: 'Tienda' },
@@ -21,6 +22,7 @@ export const Navbar = ({ onSearchOpen }: NavbarProps) => {
   const [sheetOpen, setSheetOpen] = useState(false);
   const location = useLocation();
   const { totalItems, openCart } = useCart();
+  const fiesta = useFiestaState();
 
   const isActive = (href: string) => {
     if (href === '/tienda') {
@@ -44,8 +46,10 @@ export const Navbar = ({ onSearchOpen }: NavbarProps) => {
           {/* Logo */}
           <Link to="/" className="flex items-center gap-2 group">
             <img
-              src="https://qatkzvlomuaoaxlfgjfa.supabase.co/storage/v1/object/public/product_images/Logotipo_color.png"
-              alt="Nictech Logo"
+              src={fiesta.active
+                ? '/fiestas/logo-fiestas-240.png'
+                : 'https://qatkzvlomuaoaxlfgjfa.supabase.co/storage/v1/object/public/product_images/Logotipo_color.png'}
+              alt="Nictech"
               className="h-10 w-auto object-contain"
             />
           </Link>
